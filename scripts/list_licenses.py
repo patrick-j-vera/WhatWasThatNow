@@ -81,8 +81,8 @@ class ManifestReport(NamedTuple):
     has_node_manifests: bool
 
 
-# A resolved package name -> list of (version, license) seen in lockfiles.
-LockIndex = Dict[str, List[Tuple[str, str]]]
+# A resolved package name -> list of (package path, version, license).
+LockIndex = Dict[str, List[Tuple[str, str, str]]]
 
 
 def repo_root() -> Path:
@@ -122,6 +122,40 @@ def _strip_comment(line: str) -> str:
     return line
 
 
+def _strip_toml_comment(line: str) -> str:
+    """Strip a TOML ``#`` comment that starts outside a quoted string."""
+    in_string = False
+    quote = ""
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if in_string:
+            if char == "\\" and quote == '"':
+                index += 2
+                continue
+            if char == quote:
+                in_string = False
+        elif char in ('"', "'"):
+            in_string = True
+            quote = char
+        elif char == "#":
+            return line[:index]
+        index += 1
+    return line
+
+
+def _include_target(requirement: str):
+    """Return the local path named by a ``-r``/``-c`` include, or None."""
+    match = re.match(
+        r"^(?:-r|--requirement|-c|--constraint)(?:\s+|=)(\S+)$", requirement
+    )
+    if not match:
+        match = re.match(
+            r"^(?:-r|--requirement|-c|--constraint)(\S+)$", requirement
+        )
+    return match.group(1) if match else None
+
+
 def _split_requirement(requirement: str):
     """Split ``name<specifier>`` into ``(name, specifier)`` or return None.
 
@@ -141,18 +175,42 @@ def _split_requirement(requirement: str):
     return name, rest
 
 
-def parse_requirements_text(text: str) -> List[Tuple[str, str]]:
+def parse_requirements_text(
+    text: str, base_dir=None, _seen=None
+) -> List[Tuple[str, str]]:
     """Parse one ``requirements*.txt`` document into (name, specifier) pairs.
 
-    Blank lines, comments, option lines (``-r``, ``-c``, ``--index-url`` and
-    friends) and editable installs (``-e``) are not declared package
-    dependencies and are skipped. Environment markers after ``;`` are dropped
-    because they do not change the package name or version constraint.
+    Blank lines, comments, option lines (``--index-url`` and friends) and
+    editable installs (``-e``) are not declared package dependencies and are
+    skipped. Local ``-r``/``-c`` includes are resolved relative to the
+    including file, with cycle protection. Environment markers after ``;`` are
+    dropped because they do not change the package name or version constraint.
     """
     results: List[Tuple[str, str]] = []
+    seen = _seen if _seen is not None else set()
     for raw_line in text.splitlines():
         requirement = _strip_comment(raw_line).strip()
-        if not requirement or requirement.startswith("-"):
+        if not requirement:
+            continue
+        target = _include_target(requirement)
+        if target is not None:
+            if base_dir is None:
+                continue
+            include_path = Path(base_dir) / target
+            try:
+                resolved = include_path.resolve()
+                key = str(resolved)
+                if key in seen:
+                    continue
+                seen.add(key)
+                included = resolved.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            results.extend(
+                parse_requirements_text(included, resolved.parent, seen)
+            )
+            continue
+        if requirement.startswith("-"):
             continue
         # Drop environment markers: name==1.0 ; python_version < "3.8"
         requirement = requirement.split(";", 1)[0].strip()
@@ -190,9 +248,12 @@ def _array_closed(text: str) -> bool:
 
 
 def _extract_toml_strings(text: str) -> List[str]:
+    uncommented = "\n".join(
+        _strip_toml_comment(line) for line in text.splitlines()
+    )
     return [
         match.group(1) if match.group(1) is not None else match.group(2)
-        for match in _TOML_STRING.finditer(text)
+        for match in _TOML_STRING.finditer(uncommented)
     ]
 
 
@@ -201,11 +262,11 @@ def _read_array(lines: List[str], index: int, value: str) -> Tuple[List[str], in
 
     Returns the array's string items and the index of the next line to process.
     """
-    buffer = value
+    buffer = _strip_toml_comment(value)
     last = index
     while not _array_closed(buffer) and last + 1 < len(lines):
         last += 1
-        buffer += "\n" + lines[last]
+        buffer += "\n" + _strip_toml_comment(lines[last])
     return _extract_toml_strings(buffer), last + 1
 
 
@@ -245,7 +306,7 @@ def parse_pyproject_text(text: str) -> List[Tuple[str, str]]:
     current: str = ""
     index = 0
     while index < len(lines):
-        line = lines[index].strip()
+        line = _strip_toml_comment(lines[index]).strip()
         if not line or line.startswith("#"):
             index += 1
             continue
@@ -337,7 +398,7 @@ def _toml_entries(text: str):
     """Yield ``(table, key, raw_value)`` for simple TOML key/value lines."""
     current = ""
     for raw_line in text.splitlines():
-        line = raw_line.strip()
+        line = _strip_toml_comment(raw_line).strip()
         if not line or line.startswith("#"):
             continue
         if line.startswith("["):
@@ -439,15 +500,15 @@ def _name_from_package_path(path: str) -> str:
     return path[index + len(marker) :]
 
 
-def parse_package_lock_licenses(text: str) -> List[Tuple[str, str, str]]:
-    """Return ``(name, version, license)`` for every package in a lockfile.
+def parse_package_lock_licenses(text: str) -> List[Tuple[str, str, str, str]]:
+    """Return ``(path, name, version, license)`` for every lockfile package.
 
     Reads the v2/v3 ``packages`` map, where each ``node_modules`` entry carries
     the installed package's license, and the v1 nested ``dependencies`` tree.
     Raises ``json.JSONDecodeError`` when the document is not valid JSON.
     """
     data = json.loads(text)
-    entries: List[Tuple[str, str, str]] = []
+    entries: List[Tuple[str, str, str, str]] = []
 
     packages = data.get("packages")
     if isinstance(packages, dict):
@@ -459,24 +520,26 @@ def parse_package_lock_licenses(text: str) -> List[Tuple[str, str, str]]:
                 continue
             entries.append(
                 (
+                    str(path),
                     name,
                     str(entry.get("version", "")),
                     _clean_license(entry.get("license")),
                 )
             )
 
-    def walk(dependencies) -> None:
+    def walk(dependencies, prefix: str) -> None:
         if not isinstance(dependencies, dict):
             return
         for name, entry in dependencies.items():
             if not isinstance(entry, dict):
                 continue
+            path = f"{prefix}node_modules/{name}" if prefix else f"node_modules/{name}"
             version = str(entry.get("version", ""))
             license_id = _clean_license(entry.get("license"))
-            entries.append((name, version, license_id))
-            walk(entry.get("dependencies"))
+            entries.append((path, name, version, license_id))
+            walk(entry.get("dependencies"), path + "/")
 
-    walk(data.get("dependencies"))
+    walk(data.get("dependencies"), "")
     return entries
 
 
@@ -514,15 +577,25 @@ def _resolve_python_license(name: str, manifest_licenses: Dict[str, str]) -> str
 
 
 def _resolve_node_license(
-    name: str, version: str, lock_index: LockIndex, manifest_licenses: Dict[str, str]
+    name: str,
+    version: str,
+    lock_entries: List[Tuple[str, str, str]],
+    manifest_licenses: Dict[str, str],
 ) -> str:
-    entries = lock_index.get(name, [])
-    for entry_version, license_id in entries:
-        if license_id and (not version or entry_version == version):
-            return license_id
-    for _entry_version, license_id in entries:
+    entries = sorted(lock_entries)
+    root_path = f"node_modules/{name}"
+    root_entries = [entry for entry in entries if entry[0] == root_path]
+    for _path, _entry_version, license_id in root_entries:
         if license_id:
             return license_id
+    if version:
+        for _path, entry_version, license_id in entries:
+            if license_id and entry_version == version:
+                return license_id
+    if not root_entries:
+        for _path, _entry_version, license_id in entries:
+            if license_id:
+                return license_id
     return manifest_licenses.get(name, "")
 
 
@@ -556,7 +629,7 @@ def collect_dependencies(root) -> ManifestReport:
     # License fallbacks declared by local project manifests, keyed by name.
     python_manifest_licenses: Dict[str, str] = {}
     node_manifest_licenses: Dict[str, str] = {}
-    node_lock_index: LockIndex = {}
+    node_lock_indexes: Dict[str, LockIndex] = {}
 
     for path in python_manifests:
         relative = _rel(root, path)
@@ -572,7 +645,9 @@ def collect_dependencies(root) -> ManifestReport:
                     python_manifest_licenses[name] = license_id
                 parsed = parse_pyproject_text(text)
             else:
-                parsed = parse_requirements_text(text)
+                parsed = parse_requirements_text(
+                    text, path.parent, {str(path.resolve())}
+                )
         except Exception as exc:  # noqa: BLE001 - keep listing other manifests
             errors.append(f"{relative}: {exc}")
             continue
@@ -615,12 +690,13 @@ def collect_dependencies(root) -> ManifestReport:
                 name, license_id = parse_package_json_identity(text)
                 if name and license_id:
                     node_manifest_licenses[name] = license_id
-                for entry_name, entry_version, entry_license in (
+                for entry_path, entry_name, entry_version, entry_license in (
                     parse_package_lock_licenses(text)
                 ):
-                    node_lock_index.setdefault(entry_name, []).append(
-                        (entry_version, entry_license)
-                    )
+                    directory = path.parent.relative_to(root).as_posix()
+                    node_lock_indexes.setdefault(directory, {}).setdefault(
+                        entry_name, []
+                    ).append((entry_path, entry_version, entry_license))
                 parsed = parse_package_lock_text(text)
         except Exception as exc:  # noqa: BLE001 - keep listing other manifests
             errors.append(f"{relative}: {exc}")
@@ -640,7 +716,9 @@ def collect_dependencies(root) -> ManifestReport:
             license=_resolve_node_license(
                 dependency.name,
                 dependency.version,
-                node_lock_index,
+                node_lock_indexes.get(
+                    Path(dependency.manifest).parent.as_posix(), {}
+                ).get(dependency.name, []),
                 node_manifest_licenses,
             )
             or UNKNOWN_LICENSE
@@ -706,15 +784,6 @@ def build_parser() -> argparse.ArgumentParser:
             "List declared dependencies with the license each resolves to, "
             "grouped by ecosystem, without contacting any registry."
         )
-    )
-    parser.add_argument(
-        "--offline",
-        action="store_true",
-        default=True,
-        help=(
-            "resolve licenses from local metadata without contacting any "
-            "registry (default and only mode)"
-        ),
     )
     parser.add_argument(
         "--root",

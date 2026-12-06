@@ -10,9 +10,11 @@ in scripts/run_tests.py when pytest is not installed.
 """
 
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -132,6 +134,53 @@ class ListLicensesTest(FixtureMixin, unittest.TestCase):
         self.assertEqual(by_name["local"].version, "")
         self.assertTrue(
             all(dep.manifest == "pyproject.toml" for dep in report.python_deps)
+        )
+
+    def test_pyproject_ignores_commented_dependencies(self):
+        self.write(
+            "pyproject.toml",
+            "\n".join(
+                [
+                    "[project]",
+                    "dependencies = [",
+                    '  "requests>=2.31.0", # "flask<3"',
+                    '  # "django<5"',
+                    '  "flask<3",',
+                    "]",
+                    "",
+                    "[tool.poetry.dependencies]",
+                    'python = "^3.10"',
+                    'pydantic = "^2.0" # "commented<1"',
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        by_name = {dep.name: dep.version for dep in report.python_deps}
+        self.assertEqual(
+            by_name, {"requests": ">=2.31.0", "flask": "<3", "pydantic": "^2.0"}
+        )
+
+    def test_requirements_includes_resolve_relative_to_including_file(self):
+        self.write("requirements.txt", "-r deps/base.txt\n")
+        self.write(
+            "deps/base.txt",
+            "flask==3.0.0\n-c ../constraints.txt\n-r ./base.txt\n",
+        )
+        self.write("constraints.txt", "requests==2.31.0\n")
+
+        report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        self.assertEqual(
+            sorted((dep.name, dep.version, dep.manifest) for dep in report.python_deps),
+            [
+                ("flask", "==3.0.0", "requirements.txt"),
+                ("requests", "==2.31.0", "requirements.txt"),
+            ],
         )
 
     def test_package_json(self):
@@ -394,6 +443,39 @@ class LicenseResolutionTest(FixtureMixin, unittest.TestCase):
             [(dep.name, dep.license) for dep in report.node_deps], [("react", "MIT")]
         )
 
+    def test_node_license_prefers_direct_lockfile_entry_regardless_of_order(self):
+        def build_lock(entries):
+            packages = {"": {"dependencies": {"foo": "^1.0.0"}}}
+            for path, entry in entries:
+                packages[path] = entry
+            return json.dumps(
+                {
+                    "name": "demo",
+                    "lockfileVersion": 3,
+                    "packages": packages,
+                }
+            )
+
+        direct = (
+            "node_modules/foo",
+            {"version": "1.2.3", "license": "MIT"},
+        )
+        nested = (
+            "node_modules/bar/node_modules/foo",
+            {"version": "2.0.0", "license": "GPL-3.0"},
+        )
+
+        for entries in ([direct, nested], [nested, direct]):
+            with self.subTest(order=[path for path, _ in entries]):
+                self.write("package-lock.json", build_lock(entries))
+                report = self.collect()
+
+                self.assertEqual(report.errors, [])
+                self.assertEqual(
+                    [(dep.name, dep.license) for dep in report.node_deps],
+                    [("foo", "MIT")],
+                )
+
     def test_node_license_falls_back_to_package_json(self):
         self.write(
             "web/package.json",
@@ -501,6 +583,10 @@ class LicenseResolutionTest(FixtureMixin, unittest.TestCase):
         self.assertIn(
             "mystery-package ==1.0 [unknown] (requirements.txt)", rendered
         )
+
+    def test_offline_flag_is_not_accepted(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            list_licenses.build_parser().parse_args(["--offline"])
 
 
 if __name__ == "__main__":
