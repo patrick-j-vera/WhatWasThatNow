@@ -1,0 +1,40 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Length 570 >>
+stream
+BT /F1 10 Tf 50 740 Td (From: Mara Chen-Fernandez <mara.chen-fernandez@example.com>) Tj ET
+BT /F1 10 Tf 50 726 Td (To: Priya Nandakumar <priya.nandakumar@example.com>) Tj ET
+BT /F1 10 Tf 50 712 Td (Subject: Battery pack test results) Tj ET
+BT /F1 10 Tf 50 698 Td (Date: Thu, 19 Nov 2026 10:10:00 -0500) Tj ET
+BT /F1 10 Tf 50 684 Td () Tj ET
+BT /F1 12 Tf 50 670 Td (Thirty-nine of the forty packs passed the bench check.) Tj ET
+BT /F1 12 Tf 50 654 Td (Pack 27 failed the charge cycle and is quarantined; I am re-running it) Tj ET
+BT /F1 12 Tf 50 638 Td (tomorrow.) Tj ET
+
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000185 00000 n 
+0000000806 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+932
+%%EOF
