@@ -164,6 +164,8 @@ def quote_of(email: Email) -> Tuple[str, ...]:
 #
 # Harborlight Robotics uses example.com, its supplier Fieldstone Logistics uses
 # example.org, and the outside reviewer Marigold Consulting uses example.net.
+# Priya also holds a second example.net address, so a domain alone never
+# identifies the organization or the person behind an identifier.
 
 PRIYA_PERSON = Person(
     name="Priya Nandakumar",
