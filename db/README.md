@@ -15,28 +15,42 @@ migrations later.
 | `0002_create_page.sql` | `page`, unique `(source_file_id, page_number)` |
 | `0003_create_communication.sql` | `communication`, indexes `idx_communication_sent_at`, `idx_communication_reply_to_id` |
 | `0004_create_identifier.sql` | `identifier`, partial unique index `idx_identifier_type_value_unique` |
-| `0005_create_appearance.sql` | `appearance`, index `idx_appearance_source_file_id` |
+| `0005_create_appearance.sql` | `appearance`, unique `(communication_id, source_file_id, position)`, index `idx_appearance_source_file_id` |
 | `0006_create_participant.sql` | `participant`, index `idx_participant_identifier_id` |
 | `0007_create_passage.sql` | `passage`, indexes `idx_passage_page_id`, `idx_passage_communication_id` |
 | `0008_create_passage_fts.sql` | `passage_fts` (FTS5 virtual table) and its three sync triggers |
 | `0009_create_correction.sql` | `correction` |
 | `0010_create_pipeline_run.sql` | `pipeline_run`, index `idx_pipeline_run_source_file_id` |
 
-`identifier` also has a partial unique index over
-`(type, lower(trim(value, ' ' || char(9) || char(10) || char(13))))` for
-`email` and `phone` only, so an address or number is stored once (compared
-case-insensitively and ignoring surrounding space, tab, LF and CR) while
-`alias` and `speaker label` values may repeat across documents. Importers
-should still store address and phone values trimmed and lower-case.
+`source_file.sha256` is constrained to exactly 64 lower-case hexadecimal
+characters, so a blank, placeholder or truncated fingerprint can never take
+up the `UNIQUE` slot a real file needs.
 
-`appearance` and `participant` are join tables, so they have composite primary
-keys instead of a surrogate `id`: `appearance` is keyed by
-`(communication_id, source_file_id)`, and `participant` by
-`(communication_id, identifier_id, role)`. Their leading `communication_id`
-column is served by the primary-key index, so no separate index on it exists.
-Likewise `page.source_file_id` is served by the leading column of the
-`UNIQUE (source_file_id, page_number)` index, so no separate index on it
-exists.
+`identifier` also has a partial unique index over
+`(type, normalized value)` for `email` and `phone` only, so an address or
+number is stored once while `alias` and `speaker label` values may repeat
+across documents. For `email` the comparison is
+`lower(trim(value, ' ' || char(9) || char(10) || char(13)))`, so case and
+surrounding space, tab, LF or CR do not create a second row. For `phone` the
+index additionally removes spaces, dashes, parentheses and a leading plus, so
+`+1 555 010 0182`, `(555) 010-0182` and `+15550100182` compare equal.
+Importers should still store addresses trimmed and lower-case, and phone
+numbers in canonical E.164 form without spaces, dashes or parentheses (for
+example `+15550100182`).
+
+`appearance` has a surrogate `id` and is unique on
+`(communication_id, source_file_id, position)`: one communication can be
+placed more than once in the same file (its own email plus a quoted copy
+inside a later reply), and `is_quoted` says which placement is the quote.
+`start_page` must be at least 1, `start_page` may not exceed `end_page`, both
+offsets are non-negative, and a single-page span may not end before it starts.
+
+`participant` is a join table with a composite primary key instead of a
+surrogate `id`, keyed by `(communication_id, identifier_id, role)`. Its leading
+`communication_id` column is served by the primary-key index, so no separate
+index on it exists. Likewise `page.source_file_id` is served by the leading
+column of the `UNIQUE (source_file_id, page_number)` index, so no separate
+index on it exists.
 
 ## Enumerated values
 
@@ -76,7 +90,8 @@ answer key writes `"unknown"` for `bcc`, `sent_date`, `sender` and
   and `month` say only that unit is known, and `unknown` says no date is known.
 - An unknown sender or recipient is recorded as the absence of a `participant`
   row (there is no identifier to point at), never as a synthetic identifier
-  with a placeholder value.
+  with a placeholder value. `identifier_value_check` rejects a value that is
+  blank, whitespace-only, or `'unknown'` in any case.
 
 ## Foreign keys and deletion
 

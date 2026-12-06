@@ -33,8 +33,8 @@ EXPECTED_COLUMNS = {
         "sent_at_precision", "time_zone", "document_date", "bates_number",
     ],
     "appearance": [
-        "communication_id", "source_file_id", "start_page", "start_offset",
-        "end_page", "end_offset", "position", "is_quoted",
+        "id", "communication_id", "source_file_id", "start_page",
+        "start_offset", "end_page", "end_offset", "position", "is_quoted",
     ],
     "identifier": ["id", "type", "value", "is_shared"],
     "participant": ["communication_id", "identifier_id", "role"],
@@ -129,7 +129,7 @@ class MigrationsTest(unittest.TestCase):
         ]
 
     def insert_source_file(self, sha256=None, filename=None):
-        sha256 = sha256 or "a" * 64
+        sha256 = "a" * 64 if sha256 is None else sha256
         filename = filename or "sample.pdf"
         cursor = self.connection.execute(
             "INSERT INTO source_file (sha256, filename, mime_type, storage_key,"
@@ -167,6 +167,18 @@ class MigrationsTest(unittest.TestCase):
         cursor = self.connection.execute(
             "INSERT INTO passage (communication_id, page_id, text) VALUES (?, ?, ?)",
             (communication_id, page_id, text),
+        )
+        return cursor.lastrowid
+
+    def insert_appearance(self, communication_id, source_file_id,
+                          start_page=1, start_offset=0, end_page=1,
+                          end_offset=10, position=0, is_quoted=0):
+        cursor = self.connection.execute(
+            "INSERT INTO appearance (communication_id, source_file_id,"
+            " start_page, start_offset, end_page, end_offset, position,"
+            " is_quoted) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (communication_id, source_file_id, start_page, start_offset,
+             end_page, end_offset, position, is_quoted),
         )
         return cursor.lastrowid
 
@@ -279,6 +291,83 @@ class ConstraintTest(MigrationsTest):
         self.insert_source_file(sha256="b" * 64)
         with self.assertRaises(sqlite3.IntegrityError):
             self.insert_source_file(sha256="b" * 64)
+
+    def test_sha256_must_be_a_lower_case_hex_fingerprint(self):
+        valid = self.insert_source_file(sha256="0123456789abcdef" * 4)
+        self.assertIsNotNone(valid)
+        for value in ("", "unknown", "a" * 63, "a" * 65, "A" * 64,
+                      "g" * 64, " " + "a" * 64,
+                      "unknown".ljust(64, "a")):
+            with self.subTest(sha256=value):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.insert_source_file(sha256=value)
+
+    def test_identifier_values_cannot_be_blank_or_a_placeholder(self):
+        for type_, value in (("email", ""), ("email", "   "),
+                             ("phone", "\t"), ("speaker label", "\n"),
+                             ("alias", "unknown"), ("email", "UNKNOWN"),
+                             ("phone", " unknown ")):
+            with self.subTest(type_=type_, value=value):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.insert_identifier(type_, value)
+        self.insert_identifier("alias", "unknown@example.com")
+
+    def test_phone_punctuation_variants_are_the_same_number(self):
+        self.insert_identifier("phone", "+1 555 010 0182")
+        for value in ("+15550100182", "+1 (555) 010-0182",
+                      "1-555-010-0182"):
+            with self.subTest(value=value):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.insert_identifier("phone", value)
+        self.insert_identifier("phone", "+15550100183")
+
+    def test_appearance_span_must_be_openable_and_ordered(self):
+        source_file_id = self.insert_source_file()
+        communication_id = self.insert_communication()
+
+        self.insert_appearance(
+            communication_id, source_file_id,
+            start_page=1, start_offset=4, end_page=2, end_offset=0, position=0,
+        )
+        self.insert_appearance(
+            communication_id, source_file_id,
+            start_page=1, start_offset=4, end_page=1, end_offset=9, position=1,
+        )
+
+        rejected = [
+            dict(start_page=0, start_offset=0, end_page=1, end_offset=1),
+            dict(start_page=2, start_offset=0, end_page=1, end_offset=1),
+            dict(start_page=1, start_offset=-1, end_page=1, end_offset=1),
+            dict(start_page=1, start_offset=0, end_page=1, end_offset=-1),
+            dict(start_page=1, start_offset=9, end_page=1, end_offset=8),
+        ]
+        for index, span in enumerate(rejected):
+            with self.subTest(span=span):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.insert_appearance(
+                        communication_id, source_file_id, position=10 + index,
+                        **span
+                    )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.insert_appearance(
+                communication_id, source_file_id, position=-1
+            )
+
+    def test_a_communication_can_have_its_own_and_a_quoted_placement(self):
+        source_file_id = self.insert_source_file()
+        communication_id = self.insert_communication()
+        own_id = self.insert_appearance(
+            communication_id, source_file_id, position=0, is_quoted=0
+        )
+        quoted_id = self.insert_appearance(
+            communication_id, source_file_id, start_page=2, start_offset=0,
+            end_page=2, end_offset=20, position=1, is_quoted=1,
+        )
+        self.assertNotEqual(own_id, quoted_id)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.insert_appearance(
+                communication_id, source_file_id, position=1, is_quoted=1
+            )
 
     def test_unique_identifier_rejects_a_duplicate_address_or_number(self):
         self.insert_identifier("email", "someone@example.com")
