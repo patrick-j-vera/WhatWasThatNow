@@ -13,7 +13,13 @@ cleared/
 # Local worker runtime and database state (may hold imported cleared-folder text).
 .wrangler/
 *.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 
 # Python build and cache output.
 __pycache__/

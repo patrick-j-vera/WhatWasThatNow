@@ -48,7 +48,13 @@ IGNORED_PATHS = [
         ".wrangler/",
     ),
     ("local.sqlite", "*.sqlite"),
+    ("local.sqlite-wal", "*.sqlite-wal"),
+    ("local.sqlite-shm", "*.sqlite-shm"),
+    ("local.sqlite-journal", "*.sqlite-journal"),
     ("db/records.db", "*.db"),
+    ("db/records.db-wal", "*.db-wal"),
+    ("db/records.db-shm", "*.db-shm"),
+    ("db/records.db-journal", "*.db-journal"),
     # Python build and cache output.
     ("ingest/__pycache__/module.cpython-312.pyc", "__pycache__/"),
     ("ingest/module.pyc", "*.py[cod]"),
