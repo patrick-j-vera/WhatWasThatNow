@@ -2,4 +2,4 @@
 # Declaring the commands keeps the Test and Lint steps running deterministic
 # commands instead of spawning an agent to discover how to test.
 commands:
-  test: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
+  test: PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q

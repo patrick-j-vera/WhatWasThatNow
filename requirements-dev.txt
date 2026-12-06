@@ -1,0 +1,2 @@
+# Test dependencies, pinned so CI and local runs agree.
+pytest==8.3.5

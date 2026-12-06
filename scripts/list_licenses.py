@@ -1,0 +1,470 @@
+"""List declared dependencies and their versions, grouped by ecosystem.
+
+This script is the offline source of truth for the pull-request "licenses"
+check. It reads dependency manifests with nothing but the Python standard
+library, never contacts a registry, and never installs anything, so it runs
+anywhere including a network-free CI step.
+
+Scope:
+
+* Python manifests: ``requirements*.txt`` and ``pyproject.toml`` (PEP 621
+  ``[project]`` and Poetry ``[tool.poetry]`` tables).
+* Node manifests: ``package.json`` and ``package-lock.json`` (the root
+  project's declared dependencies from the lockfile).
+
+Manifests are searched at the repository root and in ``ingest/``, ``worker/``
+and ``web/``. Output is one line per declared dependency, sorted by name,
+grouped by ecosystem, each line carrying the manifest it came from, so the
+listing is stable and diff-friendly.
+
+Offline listing is the default (and the only mode): the declared name and
+version constraint are printed as written. Resolving each dependency to a
+license by contacting a registry is intentionally out of scope.
+"""
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import List, NamedTuple, Tuple
+
+# Repository-root-relative directories to scan ("" is the root itself).
+SEARCH_DIRS = ["", "ingest", "worker", "web"]
+
+# Python and Node manifest file patterns within each searched directory.
+PYTHON_GLOB = ["requirements*.txt", "pyproject.toml"]
+NODE_NAMES = ["package.json", "package-lock.json"]
+
+# A TOML basic or literal string. Dependency arrays use plain strings, so a
+# dedicated tokenizer is unnecessary.
+_TOML_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"|\'((?:[^\'\\]|\\.)*)\'')
+
+# Poetry stores dependency groups under tool.poetry.group.<name>.dependencies.
+_POETRY_GROUP_TABLE = re.compile(r"^tool\.poetry\.group\.[^.]+\.dependencies$")
+
+# Sections of package.json / package-lock.json that declare dependencies.
+_NODE_DEPENDENCY_SECTIONS = (
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+)
+
+
+class Dependency(NamedTuple):
+    ecosystem: str  # "python" or "node"
+    name: str
+    version: str  # declared version constraint ("" when none is declared)
+    manifest: str  # repository-root-relative manifest path
+
+
+class ManifestReport(NamedTuple):
+    python_deps: List[Dependency]
+    node_deps: List[Dependency]
+    errors: List[str]
+    has_python_manifests: bool
+    has_node_manifests: bool
+
+
+def repo_root() -> Path:
+    """Return the repository root (the parent of this script's directory)."""
+    return Path(__file__).resolve().parent.parent
+
+
+def _rel(root: Path, path: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def find_manifests(root) -> Tuple[List[Path], List[Path]]:
+    """Return ``(python_manifests, node_manifests)`` sorted by relative path."""
+    root = Path(root)
+    python: List[Path] = []
+    node: List[Path] = []
+    for rel in SEARCH_DIRS:
+        base = root / rel
+        for pattern in PYTHON_GLOB:
+            python.extend(base.glob(pattern))
+        for name in NODE_NAMES:
+            candidate = base / name
+            if candidate.is_file():
+                node.append(candidate)
+    python = sorted(set(python), key=lambda p: _rel(root, p))
+    node = sorted(set(node), key=lambda p: _rel(root, p))
+    return python, node
+
+
+def _strip_comment(line: str) -> str:
+    """Strip a pip-style comment: ``#`` at line start or after whitespace."""
+    for index, char in enumerate(line):
+        if char == "#" and (index == 0 or line[index - 1].isspace()):
+            return line[:index]
+    return line
+
+
+def _split_requirement(requirement: str):
+    """Split ``name<specifier>`` into ``(name, specifier)`` or return None.
+
+    Extras such as ``pandas[excel]>=1.0`` keep only the package name and the
+    version specifier, so the license listing stays about packages.
+    """
+    requirement = requirement.strip()
+    match = re.match(r"^([A-Za-z0-9_.-]+)(.*)$", requirement)
+    if not match:
+        return None
+    name = match.group(1)
+    rest = match.group(2).strip()
+    if rest.startswith("["):
+        end = rest.find("]")
+        if end != -1:
+            rest = rest[end + 1 :].strip()
+    return name, rest
+
+
+def parse_requirements_text(text: str) -> List[Tuple[str, str]]:
+    """Parse one ``requirements*.txt`` document into (name, specifier) pairs.
+
+    Blank lines, comments, option lines (``-r``, ``-c``, ``--index-url`` and
+    friends) and editable installs (``-e``) are not declared package
+    dependencies and are skipped. Environment markers after ``;`` are dropped
+    because they do not change the package name or version constraint.
+    """
+    results: List[Tuple[str, str]] = []
+    for raw_line in text.splitlines():
+        requirement = _strip_comment(raw_line).strip()
+        if not requirement or requirement.startswith("-"):
+            continue
+        # Drop environment markers: name==1.0 ; python_version < "3.8"
+        requirement = requirement.split(";", 1)[0].strip()
+        parsed = _split_requirement(requirement)
+        if parsed is not None:
+            results.append(parsed)
+    return results
+
+
+def _array_closed(text: str) -> bool:
+    """True when ``text`` contains a complete TOML array (balanced brackets)."""
+    depth = 0
+    in_string = False
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if in_string:
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                in_string = False
+            index += 1
+            continue
+        if char in ('"', "'"):
+            in_string = True
+            quote = char
+        elif char == "[":
+            depth += 1
+        elif char == "]":
+            depth -= 1
+        index += 1
+    return depth <= 0
+
+
+def _extract_toml_strings(text: str) -> List[str]:
+    return [
+        match.group(1) if match.group(1) is not None else match.group(2)
+        for match in _TOML_STRING.finditer(text)
+    ]
+
+
+def _read_array(lines: List[str], index: int, value: str) -> Tuple[List[str], int]:
+    """Read a TOML array that starts at ``lines[index]`` after ``=``.
+
+    Returns the array's string items and the index of the next line to process.
+    """
+    buffer = value
+    last = index
+    while not _array_closed(buffer) and last + 1 < len(lines):
+        last += 1
+        buffer += "\n" + lines[last]
+    return _extract_toml_strings(buffer), last + 1
+
+
+def _poetry_spec(value: str) -> str:
+    """Return the version string from a Poetry dependency value.
+
+    Poetry writes dependencies as ``name = "^1.0"`` or, for extras and git
+    sources, ``name = { version = "^1.0", optional = true }``. A path
+    dependency without a version key returns an empty version rather than
+    dropping the declared package.
+    """
+    value = value.strip()
+    if not value:
+        return ""
+    if value.startswith("{"):
+        match = re.search(r"\bversion\s*=\s*[\"']([^\"']*)[\"']", value)
+        return match.group(1) if match else ""
+    if value[0] in ('"', "'"):
+        if len(value) >= 2 and value[-1] == value[0]:
+            return value[1:-1]
+        return value[1:]
+    return value
+
+
+def parse_pyproject_text(text: str) -> List[Tuple[str, str]]:
+    """Parse dependency declarations from a ``pyproject.toml``.
+
+    Reads the PEP 621 ``[project]`` ``dependencies`` and
+    ``[project.optional-dependencies]`` tables, plus Poetry's
+    ``[tool.poetry.dependencies]``, ``[tool.poetry.dev-dependencies]`` and
+    ``[tool.poetry.group.<name>.dependencies]`` tables. A small TOML-subset
+    reader is used instead of ``tomllib`` so the script also runs on Python
+    3.10; dependency tables are simple enough for this subset.
+    """
+    results: List[Tuple[str, str]] = []
+    lines = text.splitlines()
+    current: str = ""
+    index = 0
+    while index < len(lines):
+        line = lines[index].strip()
+        if not line or line.startswith("#"):
+            index += 1
+            continue
+        if line.startswith("[["):
+            match = re.match(r"^\[\[([^\]]+)\]\]", line)
+            if match:
+                current = match.group(1).strip()
+            index += 1
+            continue
+        if line.startswith("["):
+            match = re.match(r"^\[([^\]]+)\]", line)
+            if match:
+                current = match.group(1).strip()
+            index += 1
+            continue
+        match = re.match(r"^([A-Za-z0-9_.-]+)\s*=\s*(.*)$", line)
+        if not match:
+            index += 1
+            continue
+        key = match.group(1)
+        value = match.group(2).strip()
+
+        if current == "project" and key == "dependencies":
+            items, index = _read_array(lines, index, value)
+            for item in items:
+                parsed = _split_requirement(item.split(";", 1)[0])
+                if parsed is not None:
+                    results.append(parsed)
+            continue
+
+        if current == "project.optional-dependencies":
+            items, index = _read_array(lines, index, value)
+            for item in items:
+                parsed = _split_requirement(item.split(";", 1)[0])
+                if parsed is not None:
+                    results.append(parsed)
+            continue
+
+        if current in ("tool.poetry.dependencies", "tool.poetry.dev-dependencies") or (
+            current and _POETRY_GROUP_TABLE.match(current)
+        ):
+            if key != "python":
+                results.append((key, _poetry_spec(value)))
+            index += 1
+            continue
+
+        index += 1
+    return results
+
+
+def parse_package_json_text(text: str) -> List[Tuple[str, str]]:
+    """Parse a ``package.json`` document into (name, version) pairs.
+
+    Raises ``json.JSONDecodeError`` when the document is not valid JSON.
+    """
+    data = json.loads(text)
+    results: List[Tuple[str, str]] = []
+    for section in _NODE_DEPENDENCY_SECTIONS:
+        declared = data.get(section)
+        if isinstance(declared, dict):
+            for name in sorted(declared):
+                results.append((name, str(declared[name])))
+    return results
+
+
+def parse_package_lock_text(text: str) -> List[Tuple[str, str]]:
+    """Parse a ``package-lock.json`` document into (name, version) pairs.
+
+    A lockfile records the whole resolved graph; the *declared* dependencies
+    are the root project's entries under ``packages[""]``. When that entry is
+    missing (lockfile v1), the top-level dependency tables are used instead.
+    Raises ``json.JSONDecodeError`` when the document is not valid JSON.
+    """
+    data = json.loads(text)
+    results: List[Tuple[str, str]] = []
+    packages = data.get("packages")
+    root_entry = packages.get("") if isinstance(packages, dict) else None
+    if isinstance(root_entry, dict):
+        for section in _NODE_DEPENDENCY_SECTIONS:
+            declared = root_entry.get(section)
+            if isinstance(declared, dict):
+                for name in sorted(declared):
+                    results.append((name, str(declared[name])))
+        return results
+
+    # Lockfile v1 fallback: top-level name -> {version: ...} or version string.
+    for section in ("dependencies", "devDependencies"):
+        declared = data.get(section)
+        if isinstance(declared, dict):
+            for name in sorted(declared):
+                value = declared[name]
+                version = value.get("version", "") if isinstance(value, dict) else str(value)
+                results.append((name, version))
+    return results
+
+
+def collect_dependencies(root) -> ManifestReport:
+    """Read every manifest under ``root`` and return a :class:`ManifestReport`.
+
+    Each manifest is read and parsed independently: a broken manifest records
+    an error on stderr's path through ``errors`` and does not hide the other
+    ecosystem's results.
+    """
+    root = Path(root)
+    python_manifests, node_manifests = find_manifests(root)
+    python_deps: List[Dependency] = []
+    node_deps: List[Dependency] = []
+    errors: List[str] = []
+
+    for path in python_manifests:
+        relative = _rel(root, path)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            errors.append(f"{relative}: {exc}")
+            continue
+        try:
+            if path.name == "pyproject.toml":
+                parsed = parse_pyproject_text(text)
+            else:
+                parsed = parse_requirements_text(text)
+        except Exception as exc:  # noqa: BLE001 - keep listing other manifests
+            errors.append(f"{relative}: {exc}")
+            continue
+        for name, version in parsed:
+            python_deps.append(Dependency("python", name, version, relative))
+
+    for path in node_manifests:
+        relative = _rel(root, path)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            errors.append(f"{relative}: {exc}")
+            continue
+        try:
+            if path.name == "package.json":
+                parsed = parse_package_json_text(text)
+            else:
+                parsed = parse_package_lock_text(text)
+        except Exception as exc:  # noqa: BLE001 - keep listing other manifests
+            errors.append(f"{relative}: {exc}")
+            continue
+        for name, version in parsed:
+            node_deps.append(Dependency("node", name, version, relative))
+
+    return ManifestReport(
+        python_deps=python_deps,
+        node_deps=node_deps,
+        errors=errors,
+        has_python_manifests=bool(python_manifests),
+        has_node_manifests=bool(node_manifests),
+    )
+
+
+def _sort_key(dependency: Dependency):
+    return (
+        dependency.name.lower(),
+        dependency.name,
+        dependency.manifest,
+        dependency.version,
+    )
+
+
+def _format_dep(dependency: Dependency) -> str:
+    if dependency.version:
+        return f"{dependency.name} {dependency.version} ({dependency.manifest})"
+    return f"{dependency.name} ({dependency.manifest})"
+
+
+def render_report(
+    python_deps: List[Dependency],
+    node_deps: List[Dependency],
+    has_python_manifests: bool,
+    has_node_manifests: bool,
+) -> str:
+    """Render the stable, grouped listing as text ending with a newline."""
+    lines = ["Python"]
+    if not has_python_manifests:
+        lines.append("  (no dependency manifests found)")
+    elif not python_deps:
+        lines.append("  (no dependencies declared)")
+    else:
+        for dependency in sorted(python_deps, key=_sort_key):
+            lines.append("  " + _format_dep(dependency))
+
+    lines.append("")
+    lines.append("Node")
+    if not has_node_manifests:
+        lines.append("  (no dependency manifests found)")
+    elif not node_deps:
+        lines.append("  (no dependencies declared)")
+    else:
+        for dependency in sorted(node_deps, key=_sort_key):
+            lines.append("  " + _format_dep(dependency))
+
+    return "\n".join(lines) + "\n"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "List declared dependency names and versions, grouped by ecosystem, "
+            "without contacting any registry."
+        )
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        default=True,
+        help=(
+            "list declared names and versions without contacting any registry "
+            "(default; network-backed license resolution is out of scope)"
+        ),
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=repo_root(),
+        help="repository root to scan (default: the script's repository)",
+    )
+    return parser
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    report = collect_dependencies(args.root)
+    sys.stdout.write(
+        render_report(
+            report.python_deps,
+            report.node_deps,
+            report.has_python_manifests,
+            report.has_node_manifests,
+        )
+    )
+    for error in report.errors:
+        print(f"list_licenses: error: {error}", file=sys.stderr)
+    return 1 if report.errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

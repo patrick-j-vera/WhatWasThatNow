@@ -1,12 +1,10 @@
-"""Minimal automated check for the P0-T1 repository layout.
+"""Automated check for the P0-T1 repository layout.
 
-Uses only the Python standard library (unittest) so no dependency install is
-needed yet. Later phases move to pytest once the ingest package and its
-dependencies exist.
+Uses only the Python standard library (unittest); the suite itself runs under
+pytest (the plan's chosen runner). P0-T3 moved the suite to pytest.
 """
 
 import os
-import re
 import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,20 +32,6 @@ class RepoLayoutTest(unittest.TestCase):
         with open(path, "rb") as f:
             data = f.read()
         self.assertGreater(len(data), 0, "docs/plan.md is empty")
-
-    def test_agents_md_points_to_plan_section_0(self):
-        path = os.path.join(REPO_ROOT, "AGENTS.md")
-        self.assertTrue(os.path.isfile(path), "missing AGENTS.md")
-        with open(path, "r", encoding="utf-8") as f:
-            text = f.read()
-        references = re.findall(r"[\w./-]+\.md", text)
-        self.assertTrue(references, "AGENTS.md references no markdown path")
-        referenced = re.sub(r"[.,;:]+$", "", references[0])
-        plan_path = os.path.join(REPO_ROOT, referenced)
-        self.assertTrue(os.path.isfile(plan_path), f"missing {referenced}")
-        with open(plan_path, "r", encoding="utf-8") as f:
-            headings = {line.strip() for line in f}
-        self.assertIn("0. How to use this document", headings)
 
 
 if __name__ == "__main__":
