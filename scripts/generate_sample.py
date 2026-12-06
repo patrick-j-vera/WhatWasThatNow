@@ -1179,6 +1179,10 @@ def _scanned_fact() -> dict:
         "no_text_layer": True,
         "readable_by": "OCR only",
         "document_date": _scan_document_date(),
+        "sent_date": "unknown",
+        "sender": "unknown",
+        "recipients": "unknown",
+        "unknown_values": ["sent_date", "sender", "recipients"],
         "lines": list(SCAN_LINES),
         "note": (
             "Not an email: it has a document date but no sent date, sender "
@@ -1277,17 +1281,17 @@ SEARCHES: Tuple[dict, ...] = (
     },
     {
         "id": 8,
-        "query": "Did all of the batteries pass inspection?",
+        "query": "packs passed the bench check",
         "expected_best_result": {
             "file": "email-12-battery-test-results.pdf",
             "page": 1,
             "email_id": "email-12-battery-test-results.pdf#1",
         },
         "reason": (
-            "No - thirty-nine of forty passed and pack 27 failed. This is a "
-            "reworded question; the answer is the test results email."
+            "Reports that thirty-nine of forty packs passed the bench check; "
+            "the query terms appear in the body."
         ),
-        "kind": "meaning-only",
+        "kind": "keyword-friendly",
     },
     {
         "id": 9,
@@ -1299,7 +1303,7 @@ SEARCHES: Tuple[dict, ...] = (
         },
         "reason": (
             "The pilot (the real test) is set for Monday 23 November in the "
-            "new-date email."
+            "new-date email. This is the only deliberately meaning-only search."
         ),
         "kind": "meaning-only",
     },
@@ -1316,6 +1320,16 @@ SEARCHES: Tuple[dict, ...] = (
 )
 
 
+def _email_demonstrations(corpus_file: CorpusFile, position: int) -> Tuple[str, ...]:
+    """Return the demonstrations this message, not just its file, carries."""
+    demonstrations = list(_file_demonstrations(corpus_file))
+    if corpus_file.kind == "thread":
+        late_index, _, _ = thread_join(LATE_RECIPIENT)
+        if position != late_index + 1:
+            demonstrations.remove("late-added-recipient")
+    return tuple(demonstrations)
+
+
 def _email_record(corpus_file, email, position, email_id, occurrences) -> dict:
     author_name, author_address = _parse_header(email.from_address)
     return {
@@ -1323,16 +1337,16 @@ def _email_record(corpus_file, email, position, email_id, occurrences) -> dict:
         "file": corpus_file.name,
         "position": position,
         "page": position,
-        "demonstrations": list(_file_demonstrations(corpus_file)),
+        "demonstrations": list(_email_demonstrations(corpus_file, position)),
         "subject": email.subject,
         "author": {"name": author_name, "address": author_address},
         "to": _header_recipients(email.to),
         "cc": _header_recipients(email.cc),
-        "bcc": [],
+        "bcc": "unknown",
         "sent_date": email.date,
         "sent_date_precision": "second",
         "time_zone": _time_zone(email.date),
-        "unknown_values": [],
+        "unknown_values": ["bcc"],
         "quotes_email_id": _quoted_source_id(email, occurrences),
         "quoted_text_location": (
             "below the author's own text on the same page" if email.quoted else None
@@ -1403,16 +1417,17 @@ def _render_answer_key_md() -> str:
         "",
         "## Emails",
         "",
-        "| id | file | page | subject | author | to | cc | sent date | quotes |",
-        "|----|------|------|---------|--------|----|----|-----------|--------|",
+        "| id | file | page | subject | author | to | cc | sent date | quotes | unknown |",
+        "|----|------|------|---------|--------|----|----|-----------|--------|---------|",
     ]
     for email in key["emails"]:
         to = ", ".join(recipient["address"] for recipient in email["to"])
         cc = ", ".join(recipient["address"] for recipient in email["cc"]) or "-"
+        unknown = ", ".join(email["unknown_values"]) or "-"
         lines.append(
             f"| {email['id']} | {email['file']} | {email['page']} | "
             f"{email['subject']} | {email['author']['address']} | {to} | {cc} | "
-            f"{email['sent_date']} | {email['quotes_email_id'] or '-'} |"
+            f"{email['sent_date']} | {email['quotes_email_id'] or '-'} | {unknown} |"
         )
 
     lines += ["", "## Participants", ""]
@@ -1459,6 +1474,9 @@ def _render_answer_key_md() -> str:
     lines.append(
         f"- `{scanned['file']}` exists only as an image (no text layer) and can "
         f"only be read by OCR. {scanned['note']}"
+    )
+    lines.append(
+        f"- Unknown values: {', '.join(scanned['unknown_values'])}."
     )
 
     lines += ["", "## Ten test searches", ""]

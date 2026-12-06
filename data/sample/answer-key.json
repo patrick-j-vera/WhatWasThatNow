@@ -5,11 +5,10 @@
         "address": "priya.nandakumar@example.com",
         "name": "Priya Nandakumar"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [
-        "thread-member",
-        "late-added-recipient"
+        "thread-member"
       ],
       "file": "thread-launch-schedule.pdf",
       "id": "thread-launch-schedule.pdf#1",
@@ -31,14 +30,16 @@
           "name": "Tomas Okonkwo"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "mara.chen-fernandez@example.com",
         "name": "Mara Chen-Fernandez"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [
         {
           "address": "tomas.okonkwo@example.com",
@@ -46,8 +47,7 @@
         }
       ],
       "demonstrations": [
-        "thread-member",
-        "late-added-recipient"
+        "thread-member"
       ],
       "file": "thread-launch-schedule.pdf",
       "id": "thread-launch-schedule.pdf#2",
@@ -65,18 +65,19 @@
           "name": "Priya Nandakumar"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "tomas.okonkwo@example.com",
         "name": "Tomas Okonkwo"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [
-        "thread-member",
-        "late-added-recipient"
+        "thread-member"
       ],
       "file": "thread-launch-schedule.pdf",
       "id": "thread-launch-schedule.pdf#3",
@@ -98,14 +99,16 @@
           "name": "Mara Chen-Fernandez"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "priya.nandakumar@example.com",
         "name": "Priya Nandakumar"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [
         {
           "address": "amara.diallo@example.com",
@@ -136,14 +139,16 @@
           "name": "Tomas Okonkwo"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "lena.ruiz@example.com",
         "name": "Lena Ruiz"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-01-fieldstone-redlines.pdf",
@@ -162,14 +167,16 @@
           "name": "Priya Nandakumar"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "priya.nandakumar@example.com",
         "name": "Priya Nandakumar"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-02-re-redlines.pdf",
@@ -188,14 +195,16 @@
           "name": "Lena Ruiz"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "sam.whitfield@example.net",
         "name": "Sam Whitfield"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-03-launch-review-draft.pdf",
@@ -214,14 +223,16 @@
           "name": "Priya Nandakumar"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "amara.diallo@example.com",
         "name": "Amara Diallo"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-04-launch-budget-overage.pdf",
@@ -240,14 +251,16 @@
           "name": "Priya Nandakumar"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "diego.santos@example.org",
         "name": "Diego Santos"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-05-battery-shipment-confirmation.pdf",
@@ -266,14 +279,16 @@
           "name": "Tomas Okonkwo"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "tomas.okonkwo@example.com",
         "name": "Tomas Okonkwo"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-06-re-battery-shipment.pdf",
@@ -292,14 +307,16 @@
           "name": "Diego Santos"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "mara.chen-fernandez@example.com",
         "name": "Mara Chen-Fernandez"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-07-battery-inspection-plan.pdf",
@@ -322,14 +339,16 @@
           "name": "Priya Nandakumar"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "priya.nandakumar@example.com",
         "name": "Priya Nandakumar"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [
         {
           "address": "amara.diallo@example.com",
@@ -361,14 +380,16 @@
           "name": "Tomas Okonkwo"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "lena.ruiz@example.com",
         "name": "Lena Ruiz"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-09-retainer-invoice.pdf",
@@ -387,14 +408,16 @@
           "name": "Amara Diallo"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "amara.diallo@example.com",
         "name": "Amara Diallo"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-10-re-retainer-invoice.pdf",
@@ -413,14 +436,16 @@
           "name": "Lena Ruiz"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "sam.whitfield@example.net",
         "name": "Sam Whitfield"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-11-launch-review-final-notes.pdf",
@@ -439,14 +464,16 @@
           "name": "Priya Nandakumar"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "mara.chen-fernandez@example.com",
         "name": "Mara Chen-Fernandez"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [],
       "file": "email-12-battery-test-results.pdf",
@@ -465,14 +492,16 @@
           "name": "Priya Nandakumar"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "priya.nandakumar@example.com",
         "name": "Priya Nandakumar"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [
         "duplicate-copy"
@@ -493,14 +522,16 @@
           "name": "Lena Ruiz"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "priya.nandakumar@example.com",
         "name": "Priya Nandakumar"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [
         "duplicate-copy"
@@ -521,14 +552,16 @@
           "name": "Lena Ruiz"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "tomas.okonkwo@example.com",
         "name": "Tomas Okonkwo"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [
         "altered-copy"
@@ -549,14 +582,16 @@
           "name": "Amara Diallo"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     },
     {
       "author": {
         "address": "tomas.okonkwo@example.com",
         "name": "Tomas Okonkwo"
       },
-      "bcc": [],
+      "bcc": "unknown",
       "cc": [],
       "demonstrations": [
         "altered-copy"
@@ -577,7 +612,9 @@
           "name": "Amara Diallo"
         }
       ],
-      "unknown_values": []
+      "unknown_values": [
+        "bcc"
+      ]
     }
   ],
   "files": [
@@ -765,7 +802,15 @@
       ],
       "no_text_layer": true,
       "note": "Not an email: it has a document date but no sent date, sender address or recipients. Its words exist only as pixels in an image, so only OCR can recover them.",
-      "readable_by": "OCR only"
+      "readable_by": "OCR only",
+      "recipients": "unknown",
+      "sender": "unknown",
+      "sent_date": "unknown",
+      "unknown_values": [
+        "sent_date",
+        "sender",
+        "recipients"
+      ]
     },
     "two_address_person": {
       "appearances": {
@@ -893,9 +938,9 @@
         "page": 1
       },
       "id": 8,
-      "kind": "meaning-only",
-      "query": "Did all of the batteries pass inspection?",
-      "reason": "No - thirty-nine of forty passed and pack 27 failed. This is a reworded question; the answer is the test results email."
+      "kind": "keyword-friendly",
+      "query": "packs passed the bench check",
+      "reason": "Reports that thirty-nine of forty packs passed the bench check; the query terms appear in the body."
     },
     {
       "expected_best_result": {
@@ -906,7 +951,7 @@
       "id": 9,
       "kind": "meaning-only",
       "query": "When will the real test begin?",
-      "reason": "The pilot (the real test) is set for Monday 23 November in the new-date email."
+      "reason": "The pilot (the real test) is set for Monday 23 November in the new-date email. This is the only deliberately meaning-only search."
     },
     {
       "expected_best_result": null,

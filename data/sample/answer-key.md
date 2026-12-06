@@ -30,28 +30,28 @@ corpus, is invented.
 
 ## Emails
 
-| id | file | page | subject | author | to | cc | sent date | quotes |
-|----|------|------|---------|--------|----|----|-----------|--------|
-| thread-launch-schedule.pdf#1 | thread-launch-schedule.pdf | 1 | Porter launch schedule - battery status | priya.nandakumar@example.com | mara.chen-fernandez@example.com, tomas.okonkwo@example.com | - | Thu, 12 Nov 2026 09:14:00 -0500 | - |
-| thread-launch-schedule.pdf#2 | thread-launch-schedule.pdf | 2 | Re: Porter launch schedule - battery status | mara.chen-fernandez@example.com | priya.nandakumar@example.com | tomas.okonkwo@example.com | Thu, 12 Nov 2026 10:02:00 -0500 | thread-launch-schedule.pdf#1 |
-| thread-launch-schedule.pdf#3 | thread-launch-schedule.pdf | 3 | Re: Porter launch schedule - battery status | tomas.okonkwo@example.com | priya.nandakumar@example.com, mara.chen-fernandez@example.com | - | Thu, 12 Nov 2026 11:45:00 -0500 | thread-launch-schedule.pdf#2 |
-| thread-launch-schedule.pdf#4 | thread-launch-schedule.pdf | 4 | Re: Porter launch schedule - battery status | priya.nandakumar@example.com | mara.chen-fernandez@example.com, tomas.okonkwo@example.com | amara.diallo@example.com | Thu, 12 Nov 2026 13:20:00 -0500 | thread-launch-schedule.pdf#3 |
-| email-01-fieldstone-redlines.pdf#1 | email-01-fieldstone-redlines.pdf | 1 | Fieldstone supply agreement - redlines | lena.ruiz@example.com | priya.nandakumar@example.com | - | Wed, 11 Nov 2026 16:05:00 -0500 | - |
-| email-02-re-redlines.pdf#1 | email-02-re-redlines.pdf | 1 | Re: Fieldstone supply agreement - redlines | priya.nandakumar@example.com | lena.ruiz@example.com | - | Thu, 12 Nov 2026 08:31:00 -0500 | email-01-fieldstone-redlines.pdf#1 |
-| email-03-launch-review-draft.pdf#1 | email-03-launch-review-draft.pdf | 1 | Launch review draft | sam.whitfield@example.net | priya.nandakumar@example.net | - | Fri, 13 Nov 2026 09:22:00 -0500 | - |
-| email-04-launch-budget-overage.pdf#1 | email-04-launch-budget-overage.pdf | 1 | Launch budget - battery overage | amara.diallo@example.com | priya.nandakumar@example.net | - | Mon, 16 Nov 2026 10:11:00 -0500 | - |
-| email-05-battery-shipment-confirmation.pdf#1 | email-05-battery-shipment-confirmation.pdf | 1 | Battery shipment confirmation | diego.santos@example.org | tomas.okonkwo@example.com | - | Mon, 16 Nov 2026 11:03:00 -0500 | - |
-| email-06-re-battery-shipment.pdf#1 | email-06-re-battery-shipment.pdf | 1 | Re: Battery shipment confirmation | tomas.okonkwo@example.com | diego.santos@example.org | - | Mon, 16 Nov 2026 11:47:00 -0500 | email-05-battery-shipment-confirmation.pdf#1 |
-| email-07-battery-inspection-plan.pdf#1 | email-07-battery-inspection-plan.pdf | 1 | Battery pack inspection - Monday | mara.chen-fernandez@example.com | tomas.okonkwo@example.com, priya.nandakumar@example.com | - | Mon, 16 Nov 2026 12:30:00 -0500 | - |
-| email-08-pilot-new-date.pdf#1 | email-08-pilot-new-date.pdf | 1 | Porter pilot - new date | priya.nandakumar@example.com | mara.chen-fernandez@example.com, tomas.okonkwo@example.com | amara.diallo@example.com, lena.ruiz@example.com | Tue, 17 Nov 2026 09:05:00 -0500 | - |
-| email-09-retainer-invoice.pdf#1 | email-09-retainer-invoice.pdf | 1 | Retainer invoice - November | lena.ruiz@example.com | amara.diallo@example.com | - | Tue, 17 Nov 2026 14:20:00 -0500 | - |
-| email-10-re-retainer-invoice.pdf#1 | email-10-re-retainer-invoice.pdf | 1 | Re: Retainer invoice - November | amara.diallo@example.com | lena.ruiz@example.com | - | Wed, 18 Nov 2026 09:00:00 -0500 | email-09-retainer-invoice.pdf#1 |
-| email-11-launch-review-final-notes.pdf#1 | email-11-launch-review-final-notes.pdf | 1 | Launch review - final notes | sam.whitfield@example.net | priya.nandakumar@example.com | - | Wed, 18 Nov 2026 15:45:00 -0500 | - |
-| email-12-battery-test-results.pdf#1 | email-12-battery-test-results.pdf | 1 | Battery pack test results | mara.chen-fernandez@example.com | priya.nandakumar@example.com | - | Thu, 19 Nov 2026 10:10:00 -0500 | - |
-| email-13-status-call-agenda-a.pdf#1 | email-13-status-call-agenda-a.pdf | 1 | Friday status call | priya.nandakumar@example.com | lena.ruiz@example.com | - | Thu, 19 Nov 2026 16:30:00 -0500 | - |
-| email-13-status-call-agenda-b.pdf#1 | email-13-status-call-agenda-b.pdf | 1 | Friday status call | priya.nandakumar@example.com | lena.ruiz@example.com | - | Thu, 19 Nov 2026 16:30:00 -0500 | - |
-| email-14-forward-shipment-a.pdf#1 | email-14-forward-shipment-a.pdf | 1 | Fwd: Battery shipment confirmation | tomas.okonkwo@example.com | amara.diallo@example.com | - | Mon, 16 Nov 2026 13:05:00 -0500 | email-05-battery-shipment-confirmation.pdf#1 |
-| email-14-forward-shipment-b.pdf#1 | email-14-forward-shipment-b.pdf | 1 | Fwd: Battery shipment confirmation | tomas.okonkwo@example.com | amara.diallo@example.com | - | Mon, 16 Nov 2026 13:05:00 -0500 | email-05-battery-shipment-confirmation.pdf#1 |
+| id | file | page | subject | author | to | cc | sent date | quotes | unknown |
+|----|------|------|---------|--------|----|----|-----------|--------|---------|
+| thread-launch-schedule.pdf#1 | thread-launch-schedule.pdf | 1 | Porter launch schedule - battery status | priya.nandakumar@example.com | mara.chen-fernandez@example.com, tomas.okonkwo@example.com | - | Thu, 12 Nov 2026 09:14:00 -0500 | - | bcc |
+| thread-launch-schedule.pdf#2 | thread-launch-schedule.pdf | 2 | Re: Porter launch schedule - battery status | mara.chen-fernandez@example.com | priya.nandakumar@example.com | tomas.okonkwo@example.com | Thu, 12 Nov 2026 10:02:00 -0500 | thread-launch-schedule.pdf#1 | bcc |
+| thread-launch-schedule.pdf#3 | thread-launch-schedule.pdf | 3 | Re: Porter launch schedule - battery status | tomas.okonkwo@example.com | priya.nandakumar@example.com, mara.chen-fernandez@example.com | - | Thu, 12 Nov 2026 11:45:00 -0500 | thread-launch-schedule.pdf#2 | bcc |
+| thread-launch-schedule.pdf#4 | thread-launch-schedule.pdf | 4 | Re: Porter launch schedule - battery status | priya.nandakumar@example.com | mara.chen-fernandez@example.com, tomas.okonkwo@example.com | amara.diallo@example.com | Thu, 12 Nov 2026 13:20:00 -0500 | thread-launch-schedule.pdf#3 | bcc |
+| email-01-fieldstone-redlines.pdf#1 | email-01-fieldstone-redlines.pdf | 1 | Fieldstone supply agreement - redlines | lena.ruiz@example.com | priya.nandakumar@example.com | - | Wed, 11 Nov 2026 16:05:00 -0500 | - | bcc |
+| email-02-re-redlines.pdf#1 | email-02-re-redlines.pdf | 1 | Re: Fieldstone supply agreement - redlines | priya.nandakumar@example.com | lena.ruiz@example.com | - | Thu, 12 Nov 2026 08:31:00 -0500 | email-01-fieldstone-redlines.pdf#1 | bcc |
+| email-03-launch-review-draft.pdf#1 | email-03-launch-review-draft.pdf | 1 | Launch review draft | sam.whitfield@example.net | priya.nandakumar@example.net | - | Fri, 13 Nov 2026 09:22:00 -0500 | - | bcc |
+| email-04-launch-budget-overage.pdf#1 | email-04-launch-budget-overage.pdf | 1 | Launch budget - battery overage | amara.diallo@example.com | priya.nandakumar@example.net | - | Mon, 16 Nov 2026 10:11:00 -0500 | - | bcc |
+| email-05-battery-shipment-confirmation.pdf#1 | email-05-battery-shipment-confirmation.pdf | 1 | Battery shipment confirmation | diego.santos@example.org | tomas.okonkwo@example.com | - | Mon, 16 Nov 2026 11:03:00 -0500 | - | bcc |
+| email-06-re-battery-shipment.pdf#1 | email-06-re-battery-shipment.pdf | 1 | Re: Battery shipment confirmation | tomas.okonkwo@example.com | diego.santos@example.org | - | Mon, 16 Nov 2026 11:47:00 -0500 | email-05-battery-shipment-confirmation.pdf#1 | bcc |
+| email-07-battery-inspection-plan.pdf#1 | email-07-battery-inspection-plan.pdf | 1 | Battery pack inspection - Monday | mara.chen-fernandez@example.com | tomas.okonkwo@example.com, priya.nandakumar@example.com | - | Mon, 16 Nov 2026 12:30:00 -0500 | - | bcc |
+| email-08-pilot-new-date.pdf#1 | email-08-pilot-new-date.pdf | 1 | Porter pilot - new date | priya.nandakumar@example.com | mara.chen-fernandez@example.com, tomas.okonkwo@example.com | amara.diallo@example.com, lena.ruiz@example.com | Tue, 17 Nov 2026 09:05:00 -0500 | - | bcc |
+| email-09-retainer-invoice.pdf#1 | email-09-retainer-invoice.pdf | 1 | Retainer invoice - November | lena.ruiz@example.com | amara.diallo@example.com | - | Tue, 17 Nov 2026 14:20:00 -0500 | - | bcc |
+| email-10-re-retainer-invoice.pdf#1 | email-10-re-retainer-invoice.pdf | 1 | Re: Retainer invoice - November | amara.diallo@example.com | lena.ruiz@example.com | - | Wed, 18 Nov 2026 09:00:00 -0500 | email-09-retainer-invoice.pdf#1 | bcc |
+| email-11-launch-review-final-notes.pdf#1 | email-11-launch-review-final-notes.pdf | 1 | Launch review - final notes | sam.whitfield@example.net | priya.nandakumar@example.com | - | Wed, 18 Nov 2026 15:45:00 -0500 | - | bcc |
+| email-12-battery-test-results.pdf#1 | email-12-battery-test-results.pdf | 1 | Battery pack test results | mara.chen-fernandez@example.com | priya.nandakumar@example.com | - | Thu, 19 Nov 2026 10:10:00 -0500 | - | bcc |
+| email-13-status-call-agenda-a.pdf#1 | email-13-status-call-agenda-a.pdf | 1 | Friday status call | priya.nandakumar@example.com | lena.ruiz@example.com | - | Thu, 19 Nov 2026 16:30:00 -0500 | - | bcc |
+| email-13-status-call-agenda-b.pdf#1 | email-13-status-call-agenda-b.pdf | 1 | Friday status call | priya.nandakumar@example.com | lena.ruiz@example.com | - | Thu, 19 Nov 2026 16:30:00 -0500 | - | bcc |
+| email-14-forward-shipment-a.pdf#1 | email-14-forward-shipment-a.pdf | 1 | Fwd: Battery shipment confirmation | tomas.okonkwo@example.com | amara.diallo@example.com | - | Mon, 16 Nov 2026 13:05:00 -0500 | email-05-battery-shipment-confirmation.pdf#1 | bcc |
+| email-14-forward-shipment-b.pdf#1 | email-14-forward-shipment-b.pdf | 1 | Fwd: Battery shipment confirmation | tomas.okonkwo@example.com | amara.diallo@example.com | - | Mon, 16 Nov 2026 13:05:00 -0500 | email-05-battery-shipment-confirmation.pdf#1 | bcc |
 
 ## Participants
 
@@ -83,6 +83,7 @@ corpus, is invented.
 ### Scanned page
 
 - `scan-launch-readiness-note.pdf` exists only as an image (no text layer) and can only be read by OCR. Not an email: it has a document date but no sent date, sender address or recipients. Its words exist only as pixels in an image, so only OCR can recover them.
+- Unknown values: sent_date, sender, recipients.
 
 ## Ten test searches
 
@@ -128,17 +129,17 @@ corpus, is invented.
 - Kind: keyword-friendly.
 - Why: Priya asks counsel to check clause 12 on inspection rights.
 
-### 8. Did all of the batteries pass inspection?
+### 8. packs passed the bench check
 
 - Expected: `email-12-battery-test-results.pdf` page 1 (`email-12-battery-test-results.pdf#1`).
-- Kind: meaning-only.
-- Why: No - thirty-nine of forty passed and pack 27 failed. This is a reworded question; the answer is the test results email.
+- Kind: keyword-friendly.
+- Why: Reports that thirty-nine of forty packs passed the bench check; the query terms appear in the body.
 
 ### 9. When will the real test begin?
 
 - Expected: `email-08-pilot-new-date.pdf` page 1 (`email-08-pilot-new-date.pdf#1`).
 - Kind: meaning-only.
-- Why: The pilot (the real test) is set for Monday 23 November in the new-date email.
+- Why: The pilot (the real test) is set for Monday 23 November in the new-date email. This is the only deliberately meaning-only search.
 
 ### 10. What was the weather forecast for launch day?
 

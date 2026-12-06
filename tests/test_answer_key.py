@@ -197,6 +197,80 @@ class AnswerKeyTest(unittest.TestCase):
                     f"term {term!r} of {search['query']!r} not in {result['email_id']}",
                 )
 
+    def test_at_least_nine_searches_are_keyword_satisfiable(self):
+        searches = self.key["searches"]
+        meaning_only = [s for s in searches if s["kind"] == "meaning-only"]
+        self.assertLessEqual(
+            len(meaning_only),
+            1,
+            "at most one search may be deliberately meaning-only",
+        )
+
+        satisfied = 0
+        for search in searches:
+            if search["kind"] == "no-match":
+                self.assertIsNone(search["expected_best_result"])
+                satisfied += 1
+                continue
+            if search["kind"] != "keyword-friendly":
+                continue
+            result = search["expected_best_result"]
+            email = self._email_for(result["file"], result["page"])
+            text = _email_text(email).lower()
+            missing = [
+                term for term in _query_terms(search["query"]) if term not in text
+            ]
+            self.assertEqual(
+                missing,
+                [],
+                f"keyword terms missing from {result['email_id']}: {missing}",
+            )
+            satisfied += 1
+
+        self.assertGreaterEqual(
+            satisfied,
+            9,
+            "at least nine searches must be keyword-satisfiable on the expected target",
+        )
+
+    def test_bcc_is_unknown_for_every_email(self):
+        for record in self.key["emails"]:
+            self.assertEqual(record["bcc"], "unknown", record["id"])
+            self.assertIn("bcc", record["unknown_values"], record["id"])
+
+    def test_thread_demonstrations_are_derived_per_message(self):
+        thread = next(
+            cf for cf in generate_sample.CORPUS if cf.kind == "thread"
+        )
+        late_index, _, _ = generate_sample.thread_join(
+            generate_sample.LATE_RECIPIENT
+        )
+        records = [r for r in self.key["emails"] if r["file"] == thread.name]
+        self.assertEqual(len(records), len(thread.emails))
+
+        for record in records:
+            self.assertIn("thread-member", record["demonstrations"], record["id"])
+            if record["position"] == late_index + 1:
+                self.assertIn(
+                    "late-added-recipient", record["demonstrations"], record["id"]
+                )
+            else:
+                self.assertNotIn(
+                    "late-added-recipient", record["demonstrations"], record["id"]
+                )
+
+        with_late = [
+            record
+            for record in self.key["emails"]
+            if "late-added-recipient" in record["demonstrations"]
+        ]
+        self.assertEqual(len(with_late), 1)
+        self.assertEqual(with_late[0]["position"], late_index + 1)
+        self.assertEqual(
+            with_late[0]["id"],
+            self.key["participants"]["late_added_recipient"]["first_appearance"],
+        )
+
     def test_quoted_text_locations_are_recorded_for_replies(self):
         for record in self.key["emails"]:
             email = self._email_for(record["file"], record["page"])
@@ -317,11 +391,19 @@ class AnswerKeyTest(unittest.TestCase):
         self.assertEqual(scanned["readable_by"], "OCR only")
         self.assertEqual(scanned["document_date"], "20 NOVEMBER 2026")
         self.assertEqual(scanned["lines"], list(generate_sample.SCAN_LINES))
+        self.assertEqual(scanned["document_date"], generate_sample._scan_document_date())
 
         # The scanned page is not an email, so no email references its file.
         self.assertNotIn(
             generate_sample.SCAN_PDF, {e["file"] for e in self.key["emails"]}
         )
+
+    def test_scanned_page_stores_missing_email_fields_as_unknown(self):
+        scanned = self.key["participants"]["scanned_page"]
+        self.assertNotEqual(scanned["document_date"], "unknown")
+        for field in ("sent_date", "sender", "recipients"):
+            self.assertEqual(scanned[field], "unknown", field)
+            self.assertIn(field, scanned["unknown_values"], field)
 
     # --- regeneration and safety ------------------------------------------
 
