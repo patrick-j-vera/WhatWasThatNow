@@ -476,6 +476,31 @@ class LicenseResolutionTest(FixtureMixin, unittest.TestCase):
                     [("foo", "MIT")],
                 )
 
+    def test_node_license_ignores_nested_entry_when_no_root_entry(self):
+        self.write(
+            "package-lock.json",
+            json.dumps(
+                {
+                    "name": "demo",
+                    "lockfileVersion": 3,
+                    "packages": {
+                        "": {"dependencies": {"foo": "^1.0.0"}},
+                        "node_modules/bar/node_modules/foo": {
+                            "version": "2.3.4",
+                            "license": "GPL-3.0",
+                        },
+                    },
+                }
+            ),
+        )
+
+        report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        self.assertEqual(
+            [(dep.name, dep.license) for dep in report.node_deps], [("foo", "unknown")]
+        )
+
     def test_node_license_falls_back_to_package_json(self):
         self.write(
             "web/package.json",

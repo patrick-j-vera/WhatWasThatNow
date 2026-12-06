@@ -578,24 +578,13 @@ def _resolve_python_license(name: str, manifest_licenses: Dict[str, str]) -> str
 
 def _resolve_node_license(
     name: str,
-    version: str,
     lock_entries: List[Tuple[str, str, str]],
     manifest_licenses: Dict[str, str],
 ) -> str:
-    entries = sorted(lock_entries)
     root_path = f"node_modules/{name}"
-    root_entries = [entry for entry in entries if entry[0] == root_path]
-    for _path, _entry_version, license_id in root_entries:
-        if license_id:
+    for path, _entry_version, license_id in sorted(lock_entries):
+        if path == root_path and license_id:
             return license_id
-    if version:
-        for _path, entry_version, license_id in entries:
-            if license_id and entry_version == version:
-                return license_id
-    if not root_entries:
-        for _path, _entry_version, license_id in entries:
-            if license_id:
-                return license_id
     return manifest_licenses.get(name, "")
 
 
@@ -715,7 +704,6 @@ def collect_dependencies(root) -> ManifestReport:
         dependency._replace(
             license=_resolve_node_license(
                 dependency.name,
-                dependency.version,
                 node_lock_indexes.get(
                     Path(dependency.manifest).parent.as_posix(), {}
                 ).get(dependency.name, []),
