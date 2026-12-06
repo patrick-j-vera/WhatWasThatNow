@@ -4,13 +4,17 @@ Every test builds its fixtures inside a temporary directory and calls the
 script's functions directly (never a subprocess), so the tests use no network
 and no ambient repository configuration. The script under test only reads
 local files; it never contacts a registry.
+
+The tests use unittest so they also run through the standard library fallback
+in scripts/run_tests.py when pytest is not installed.
 """
 
 import importlib.util
 import json
+import tempfile
+import unittest
 from pathlib import Path
-
-import pytest
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,260 +27,481 @@ list_licenses = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(list_licenses)
 
 
-def write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+class FixtureMixin:
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
 
+    def write(self, relative, text):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
-def test_empty_repository_lists_no_manifests(tmp_path):
-    report = list_licenses.collect_dependencies(tmp_path)
+    def collect(self):
+        return list_licenses.collect_dependencies(self.root)
 
-    assert report.python_deps == []
-    assert report.node_deps == []
-    assert report.errors == []
-    assert report.has_python_manifests is False
-    assert report.has_node_manifests is False
-
-    rendered = list_licenses.render_report(
-        report.python_deps,
-        report.node_deps,
-        report.has_python_manifests,
-        report.has_node_manifests,
-    )
-    assert rendered.count("(no dependency manifests found)") == 2
-
-
-def test_python_requirements_manifest(tmp_path):
-    write(
-        tmp_path / "requirements.txt",
-        "\n".join(
-            [
-                "# dev tools",
-                "requests==2.31.0",
-                "flask>=2.0,<3.0",
-                "pytest",
-                "-r other-requirements.txt",
-                "-e .",
-                "pandas[excel]>=1.5.0 ; python_version >= '3.8'",
-            ]
+    def render(self, report):
+        return list_licenses.render_report(
+            report.python_deps,
+            report.node_deps,
+            report.has_python_manifests,
+            report.has_node_manifests,
         )
-        + "\n",
-    )
-
-    report = list_licenses.collect_dependencies(tmp_path)
-
-    assert report.errors == []
-    assert report.has_python_manifests is True
-    assert report.has_node_manifests is False
-
-    by_name = {dep.name: dep for dep in report.python_deps}
-    assert set(by_name) == {"requests", "flask", "pytest", "pandas"}
-    assert by_name["requests"].version == "==2.31.0"
-    assert by_name["requests"].manifest == "requirements.txt"
-    assert by_name["flask"].version == ">=2.0,<3.0"
-    assert by_name["pytest"].version == ""
-    assert by_name["pandas"].version == ">=1.5.0"
 
 
-def test_pyproject_manifest(tmp_path):
-    write(
-        tmp_path / "pyproject.toml",
-        "\n".join(
-            [
-                "[project]",
-                'name = "demo"',
-                "dependencies = [",
-                '  "requests>=2.31.0",',
-                '  "flask<3",',
-                "]",
-                "",
-                "[project.optional-dependencies]",
-                'dev = ["pytest==8.3.5"]',
-                "",
-                "[tool.poetry.dependencies]",
-                'python = "^3.10"',
-                'pydantic = "^2.0"',
-                'local = { path = "../local", develop = true }',
-            ]
+class ListLicensesTest(FixtureMixin, unittest.TestCase):
+    def test_empty_repository_lists_no_manifests(self):
+        report = self.collect()
+
+        self.assertEqual(report.python_deps, [])
+        self.assertEqual(report.node_deps, [])
+        self.assertEqual(report.errors, [])
+        self.assertFalse(report.has_python_manifests)
+        self.assertFalse(report.has_node_manifests)
+
+        rendered = self.render(report)
+        self.assertEqual(rendered.count("(no dependency manifests found)"), 2)
+
+    def test_python_requirements_manifest(self):
+        self.write(
+            "requirements.txt",
+            "\n".join(
+                [
+                    "# dev tools",
+                    "requests==2.31.0",
+                    "flask>=2.0,<3.0",
+                    "pytest",
+                    "-r other-requirements.txt",
+                    "-e .",
+                    "pandas[excel]>=1.5.0 ; python_version >= '3.8'",
+                ]
+            )
+            + "\n",
         )
-        + "\n",
-    )
 
-    report = list_licenses.collect_dependencies(tmp_path)
+        report = self.collect()
 
-    assert report.errors == []
-    by_name = {dep.name: dep for dep in report.python_deps}
-    assert set(by_name) == {"requests", "flask", "pytest", "pydantic", "local"}
-    assert by_name["requests"].version == ">=2.31.0"
-    assert by_name["flask"].version == "<3"
-    assert by_name["pytest"].version == "==8.3.5"
-    assert by_name["pydantic"].version == "^2.0"
-    assert by_name["local"].version == ""
-    assert all(dep.manifest == "pyproject.toml" for dep in report.python_deps)
+        self.assertEqual(report.errors, [])
+        self.assertTrue(report.has_python_manifests)
+        self.assertFalse(report.has_node_manifests)
 
+        by_name = {dep.name: dep for dep in report.python_deps}
+        self.assertEqual(set(by_name), {"requests", "flask", "pytest", "pandas"})
+        self.assertEqual(by_name["requests"].version, "==2.31.0")
+        self.assertEqual(by_name["requests"].manifest, "requirements.txt")
+        self.assertEqual(by_name["flask"].version, ">=2.0,<3.0")
+        self.assertEqual(by_name["pytest"].version, "")
+        self.assertEqual(by_name["pandas"].version, ">=1.5.0")
 
-def test_package_json(tmp_path):
-    write(
-        tmp_path / "web" / "package.json",
-        json.dumps(
-            {
-                "name": "demo-web",
-                "dependencies": {"react": "^18.2.0", "react-dom": "18.2.0"},
-                "devDependencies": {"vite": "^5.0.0"},
-                "peerDependencies": {"react-router": ">=6.0.0"},
-            }
-        ),
-    )
+    def test_pyproject_manifest(self):
+        self.write(
+            "pyproject.toml",
+            "\n".join(
+                [
+                    "[project]",
+                    'name = "demo"',
+                    "dependencies = [",
+                    '  "requests>=2.31.0",',
+                    '  "flask<3",',
+                    "]",
+                    "",
+                    "[project.optional-dependencies]",
+                    'dev = ["pytest==8.3.5"]',
+                    "",
+                    "[tool.poetry.dependencies]",
+                    'python = "^3.10"',
+                    'pydantic = "^2.0"',
+                    'local = { path = "../local", develop = true }',
+                ]
+            )
+            + "\n",
+        )
 
-    report = list_licenses.collect_dependencies(tmp_path)
+        report = self.collect()
 
-    assert report.errors == []
-    assert report.has_python_manifests is False
-    assert report.has_node_manifests is True
+        self.assertEqual(report.errors, [])
+        by_name = {dep.name: dep for dep in report.python_deps}
+        self.assertEqual(
+            set(by_name), {"requests", "flask", "pytest", "pydantic", "local"}
+        )
+        self.assertEqual(by_name["requests"].version, ">=2.31.0")
+        self.assertEqual(by_name["flask"].version, "<3")
+        self.assertEqual(by_name["pytest"].version, "==8.3.5")
+        self.assertEqual(by_name["pydantic"].version, "^2.0")
+        self.assertEqual(by_name["local"].version, "")
+        self.assertTrue(
+            all(dep.manifest == "pyproject.toml" for dep in report.python_deps)
+        )
 
-    by_name = {dep.name: dep for dep in report.node_deps}
-    assert set(by_name) == {"react", "react-dom", "vite", "react-router"}
-    assert by_name["react"].version == "^18.2.0"
-    assert by_name["react-dom"].version == "18.2.0"
-    assert by_name["react"].manifest == "web/package.json"
+    def test_package_json(self):
+        self.write(
+            "web/package.json",
+            json.dumps(
+                {
+                    "name": "demo-web",
+                    "dependencies": {"react": "^18.2.0", "react-dom": "18.2.0"},
+                    "devDependencies": {"vite": "^5.0.0"},
+                    "peerDependencies": {"react-router": ">=6.0.0"},
+                }
+            ),
+        )
 
+        report = self.collect()
 
-def test_package_lock_root_dependencies(tmp_path):
-    write(
-        tmp_path / "package-lock.json",
-        json.dumps(
-            {
-                "name": "demo",
-                "lockfileVersion": 3,
-                "packages": {
-                    "": {
-                        "dependencies": {"react": "^18.2.0"},
-                        "devDependencies": {"vite": "^5.0.0"},
+        self.assertEqual(report.errors, [])
+        self.assertFalse(report.has_python_manifests)
+        self.assertTrue(report.has_node_manifests)
+
+        by_name = {dep.name: dep for dep in report.node_deps}
+        self.assertEqual(
+            set(by_name), {"react", "react-dom", "vite", "react-router"}
+        )
+        self.assertEqual(by_name["react"].version, "^18.2.0")
+        self.assertEqual(by_name["react-dom"].version, "18.2.0")
+        self.assertEqual(by_name["react"].manifest, "web/package.json")
+
+    def test_package_lock_root_dependencies(self):
+        self.write(
+            "package-lock.json",
+            json.dumps(
+                {
+                    "name": "demo",
+                    "lockfileVersion": 3,
+                    "packages": {
+                        "": {
+                            "dependencies": {"react": "^18.2.0"},
+                            "devDependencies": {"vite": "^5.0.0"},
+                        },
+                        "node_modules/react": {"version": "18.2.0"},
                     },
-                    "node_modules/react": {"version": "18.2.0"},
-                },
-            }
-        ),
-    )
+                }
+            ),
+        )
 
-    report = list_licenses.collect_dependencies(tmp_path)
+        report = self.collect()
 
-    assert report.errors == []
-    by_name = {dep.name: dep for dep in report.node_deps}
-    assert set(by_name) == {"react", "vite"}
-    assert by_name["react"].version == "^18.2.0"
-    assert by_name["react"].manifest == "package-lock.json"
+        self.assertEqual(report.errors, [])
+        by_name = {dep.name: dep for dep in report.node_deps}
+        self.assertEqual(set(by_name), {"react", "vite"})
+        self.assertEqual(by_name["react"].version, "^18.2.0")
+        self.assertEqual(by_name["react"].manifest, "package-lock.json")
+
+    def test_multiple_packages_in_one_repository(self):
+        self.write("requirements.txt", "requests==2.31.0\n")
+        self.write("ingest/requirements.txt", "pypdf==4.0.0\n")
+        self.write(
+            "web/package.json",
+            json.dumps({"dependencies": {"react": "^18.0.0"}}),
+        )
+        self.write(
+            "worker/package.json",
+            json.dumps({"dependencies": {"hono": "^4.0.0"}}),
+        )
+
+        report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        self.assertTrue(report.has_python_manifests)
+        self.assertTrue(report.has_node_manifests)
+
+        self.assertEqual(
+            {(dep.name, dep.manifest) for dep in report.python_deps},
+            {
+                ("requests", "requirements.txt"),
+                ("pypdf", "ingest/requirements.txt"),
+            },
+        )
+        self.assertEqual(
+            {(dep.name, dep.manifest) for dep in report.node_deps},
+            {
+                ("react", "web/package.json"),
+                ("hono", "worker/package.json"),
+            },
+        )
+
+    def test_malformed_json_is_reported(self):
+        self.write("package.json", '{"name": "broken", "dependencies": {')
+
+        with self.assertRaises(json.JSONDecodeError):
+            list_licenses.parse_package_json_text(
+                (self.root / "package.json").read_text(encoding="utf-8")
+            )
+
+        report = self.collect()
+
+        self.assertEqual(report.node_deps, [])
+        self.assertTrue(report.has_node_manifests)
+        self.assertEqual(len(report.errors), 1)
+        self.assertIn("package.json", report.errors[0])
+
+    def test_duplicate_dependency_names_across_manifests(self):
+        self.write("requirements.txt", "requests==2.31.0\n")
+        self.write("ingest/requirements.txt", "requests==2.28.0\n")
+
+        report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        self.assertEqual(
+            [dep.name for dep in report.python_deps].count("requests"), 2
+        )
+        manifests = sorted(
+            dep.manifest for dep in report.python_deps if dep.name == "requests"
+        )
+        self.assertEqual(manifests, ["ingest/requirements.txt", "requirements.txt"])
+
+        rendered = self.render(report)
+        self.assertEqual(rendered.count("requests"), 2)
+
+    def test_manifest_without_dependencies_reports_none_declared(self):
+        self.write(
+            "pyproject.toml",
+            "[tool.pytest.ini_options]\ntestpaths = ['tests']\n",
+        )
+
+        report = self.collect()
+
+        self.assertEqual(report.python_deps, [])
+        self.assertEqual(report.errors, [])
+        self.assertTrue(report.has_python_manifests)
+
+        rendered = self.render(report)
+        self.assertIn("Python", rendered)
+        self.assertIn("(no dependencies declared)", rendered)
+
+    def test_report_is_sorted_and_grouped(self):
+        self.write("requirements.txt", "zope==1.0\nabacus==2.0\n")
+        self.write(
+            "package.json",
+            json.dumps({"dependencies": {"zlib": "1.0", "alpha": "2.0"}}),
+        )
+
+        report = self.collect()
+        self.assertEqual(report.errors, [])
+
+        rendered = self.render(report)
+        lines = rendered.splitlines()
+
+        self.assertLess(lines.index("Python"), lines.index("Node"))
+
+        python_lines = [line for line in lines if "requirements.txt" in line]
+        self.assertEqual([line.split()[0] for line in python_lines], ["abacus", "zope"])
+
+        node_lines = [line for line in lines if "package.json" in line]
+        self.assertEqual([line.split()[0] for line in node_lines], ["alpha", "zlib"])
 
 
-def test_multiple_packages_in_one_repository(tmp_path):
-    write(tmp_path / "requirements.txt", "requests==2.31.0\n")
-    write(tmp_path / "ingest" / "requirements.txt", "pypdf==4.0.0\n")
-    write(
-        tmp_path / "web" / "package.json",
-        json.dumps({"dependencies": {"react": "^18.0.0"}}),
-    )
-    write(
-        tmp_path / "worker" / "package.json",
-        json.dumps({"dependencies": {"hono": "^4.0.0"}}),
-    )
+class FakeMetadata:
+    def __init__(self, values, classifiers=()):
+        self.values = values
+        self.classifiers = list(classifiers)
 
-    report = list_licenses.collect_dependencies(tmp_path)
+    def get(self, key):
+        return self.values.get(key)
 
-    assert report.errors == []
-    assert report.has_python_manifests is True
-    assert report.has_node_manifests is True
-
-    assert {(dep.name, dep.manifest) for dep in report.python_deps} == {
-        ("requests", "requirements.txt"),
-        ("pypdf", "ingest/requirements.txt"),
-    }
-    assert {(dep.name, dep.manifest) for dep in report.node_deps} == {
-        ("react", "web/package.json"),
-        ("hono", "worker/package.json"),
-    }
+    def get_all(self, key):
+        return self.classifiers if key == "Classifier" else None
 
 
-def test_malformed_json_is_reported(tmp_path):
-    manifest = tmp_path / "package.json"
-    write(manifest, '{"name": "broken", "dependencies": {')
-
-    with pytest.raises(json.JSONDecodeError):
-        list_licenses.parse_package_json_text(manifest.read_text(encoding="utf-8"))
-
-    report = list_licenses.collect_dependencies(tmp_path)
-
-    assert report.node_deps == []
-    assert report.has_node_manifests is True
-    assert len(report.errors) == 1
-    assert "package.json" in report.errors[0]
+class FakeDistribution:
+    def __init__(self, metadata):
+        self.metadata = metadata
 
 
-def test_duplicate_dependency_names_across_manifests(tmp_path):
-    write(tmp_path / "requirements.txt", "requests==2.31.0\n")
-    write(tmp_path / "ingest" / "requirements.txt", "requests==2.28.0\n")
+class LicenseResolutionTest(FixtureMixin, unittest.TestCase):
+    def test_python_license_comes_from_installed_distribution(self):
+        self.write("requirements.txt", "requests==2.31.0\n")
 
-    report = list_licenses.collect_dependencies(tmp_path)
+        metadata = FakeMetadata({"License-Expression": "Apache-2.0"})
 
-    assert report.errors == []
-    assert [dep.name for dep in report.python_deps].count("requests") == 2
-    manifests = sorted(
-        dep.manifest for dep in report.python_deps if dep.name == "requests"
-    )
-    assert manifests == ["ingest/requirements.txt", "requirements.txt"]
+        def distribution(name):
+            self.assertEqual(name, "requests")
+            return FakeDistribution(metadata)
 
-    rendered = list_licenses.render_report(
-        report.python_deps,
-        report.node_deps,
-        report.has_python_manifests,
-        report.has_node_manifests,
-    )
-    assert rendered.count("requests") == 2
+        with mock.patch.object(
+            list_licenses.importlib.metadata, "distribution", distribution
+        ):
+            report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        self.assertEqual([dep.license for dep in report.python_deps], ["Apache-2.0"])
+
+    def test_python_license_falls_back_to_classifier(self):
+        self.write("requirements.txt", "requests==2.31.0\n")
+        metadata = FakeMetadata(
+            {},
+            classifiers=[
+                "License :: OSI Approved :: MIT License",
+                "Programming Language :: Python",
+            ],
+        )
+
+        with mock.patch.object(
+            list_licenses.importlib.metadata,
+            "distribution",
+            lambda name: FakeDistribution(metadata),
+        ):
+            report = self.collect()
+
+        self.assertEqual([dep.license for dep in report.python_deps], ["MIT License"])
+
+    def test_python_license_falls_back_to_local_manifest(self):
+        self.write(
+            "pyproject.toml",
+            "\n".join(
+                [
+                    "[project]",
+                    'name = "local-helper"',
+                    'license = { text = "BSD-3-Clause" }',
+                    "dependencies = [",
+                    '  "local-helper==1.0.0",',
+                    "]",
+                ]
+            )
+            + "\n",
+        )
+
+        with mock.patch.object(
+            list_licenses, "installed_python_license", lambda name: ""
+        ):
+            report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        self.assertEqual(
+            [(dep.name, dep.license) for dep in report.python_deps],
+            [("local-helper", "BSD-3-Clause")],
+        )
+
+    def test_node_license_comes_from_lockfile_package_entry(self):
+        self.write(
+            "package-lock.json",
+            json.dumps(
+                {
+                    "name": "demo",
+                    "lockfileVersion": 3,
+                    "packages": {
+                        "": {"dependencies": {"react": "^18.2.0"}},
+                        "node_modules/react": {"version": "18.2.0", "license": "MIT"},
+                    },
+                }
+            ),
+        )
+
+        report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        self.assertEqual(
+            [(dep.name, dep.license) for dep in report.node_deps], [("react", "MIT")]
+        )
+
+    def test_node_license_falls_back_to_package_json(self):
+        self.write(
+            "web/package.json",
+            json.dumps(
+                {
+                    "name": "demo-web",
+                    "license": "ISC",
+                    "dependencies": {"react": "^18.0.0"},
+                }
+            ),
+        )
+        self.write(
+            "worker/package.json",
+            json.dumps({"name": "demo-worker", "dependencies": {"demo-web": "^1.0.0"}}),
+        )
+
+        report = self.collect()
+
+        by_name = {dep.name: dep for dep in report.node_deps}
+        self.assertEqual(by_name["demo-web"].license, "ISC")
+        self.assertEqual(by_name["react"].license, "unknown")
+
+    def test_find_manifests_selects_only_the_lockfile(self):
+        self.write("web/package.json", json.dumps({"dependencies": {"react": "^18"}}))
+        self.write("web/package-lock.json", json.dumps({"packages": {}}))
+
+        _python, node = list_licenses.find_manifests(self.root)
+
+        self.assertEqual(node, [self.root / "web" / "package-lock.json"])
+
+    def test_lockfile_is_preferred_over_package_json_in_same_directory(self):
+        self.write(
+            "web/package.json",
+            json.dumps(
+                {
+                    "name": "demo-web",
+                    "dependencies": {"react": "^18.2.0", "react-dom": "18.2.0"},
+                }
+            ),
+        )
+        self.write(
+            "web/package-lock.json",
+            json.dumps(
+                {
+                    "name": "demo-web",
+                    "lockfileVersion": 3,
+                    "packages": {
+                        "": {
+                            "dependencies": {
+                                "react": "^18.2.0",
+                                "react-dom": "18.2.0",
+                            }
+                        },
+                        "node_modules/react": {"version": "18.2.0", "license": "MIT"},
+                        "node_modules/react-dom": {
+                            "version": "18.2.0",
+                            "license": "MIT",
+                        },
+                    },
+                }
+            ),
+        )
+
+        report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        self.assertTrue(report.has_node_manifests)
+        self.assertEqual(
+            sorted((dep.name, dep.manifest, dep.license) for dep in report.node_deps),
+            [
+                ("react", "web/package-lock.json", "MIT"),
+                ("react-dom", "web/package-lock.json", "MIT"),
+            ],
+        )
+
+    def test_same_dependency_declared_twice_in_one_directory_is_listed_once(self):
+        self.write("requirements.txt", "requests==2.31.0\n")
+        self.write("requirements-dev.txt", "requests==2.31.0\n")
+
+        with mock.patch.object(
+            list_licenses, "installed_python_license", lambda name: "Apache-2.0"
+        ):
+            report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        self.assertEqual(
+            [(dep.name, dep.version, dep.license) for dep in report.python_deps],
+            [("requests", "==2.31.0", "Apache-2.0")],
+        )
+
+    def test_unknown_license_is_never_omitted(self):
+        self.write("requirements.txt", "mystery-package==1.0\n")
+
+        with mock.patch.object(
+            list_licenses, "installed_python_license", lambda name: ""
+        ):
+            report = self.collect()
+
+        self.assertEqual(
+            [(dep.name, dep.license) for dep in report.python_deps],
+            [("mystery-package", "unknown")],
+        )
+
+        rendered = self.render(report)
+        self.assertIn(
+            "mystery-package ==1.0 [unknown] (requirements.txt)", rendered
+        )
 
 
-def test_manifest_without_dependencies_reports_none_declared(tmp_path):
-    write(
-        tmp_path / "pyproject.toml",
-        "[tool.pytest.ini_options]\ntestpaths = ['tests']\n",
-    )
-
-    report = list_licenses.collect_dependencies(tmp_path)
-
-    assert report.python_deps == []
-    assert report.errors == []
-    assert report.has_python_manifests is True
-
-    rendered = list_licenses.render_report(
-        report.python_deps,
-        report.node_deps,
-        report.has_python_manifests,
-        report.has_node_manifests,
-    )
-    assert "Python" in rendered
-    assert "(no dependencies declared)" in rendered
-
-
-def test_report_is_sorted_and_grouped(tmp_path):
-    write(tmp_path / "requirements.txt", "zope==1.0\nabacus==2.0\n")
-    write(
-        tmp_path / "package.json",
-        json.dumps({"dependencies": {"zlib": "1.0", "alpha": "2.0"}}),
-    )
-
-    report = list_licenses.collect_dependencies(tmp_path)
-    assert report.errors == []
-
-    rendered = list_licenses.render_report(
-        report.python_deps,
-        report.node_deps,
-        report.has_python_manifests,
-        report.has_node_manifests,
-    )
-    lines = rendered.splitlines()
-
-    assert lines.index("Python") < lines.index("Node")
-
-    python_lines = [line for line in lines if "requirements.txt" in line]
-    assert [line.split()[0] for line in python_lines] == ["abacus", "zope"]
-
-    node_lines = [line for line in lines if "package.json" in line]
-    assert [line.split()[0] for line in node_lines] == ["alpha", "zlib"]
+if __name__ == "__main__":
+    unittest.main()

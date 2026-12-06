@@ -12,13 +12,15 @@ This repository contains only invented sample data; real documents never belong 
 
 Every pull request runs two GitHub Actions checks:
 
-- **tests** — installs the pinned test dependencies and runs `pytest`.
-- **licenses** — runs `scripts/list_licenses.py` offline and publishes the declared dependency listing to the run summary.
+- **tests** — installs the pinned test dependencies and runs the Python test suite with `pytest`.
+- **licenses** — runs `scripts/list_licenses.py` offline and publishes each declared dependency with its resolved license to the run summary. Licenses come from installed Python distribution metadata or local manifest fields and from npm lockfile entries; a dependency whose license cannot be determined offline is listed as `unknown`.
 
 Run the same checks locally:
 
 ```sh
 python3 -m pip install -r requirements-dev.txt
-PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/run_tests.py
 python3 scripts/list_licenses.py
 ```
+
+`scripts/run_tests.py` uses `pytest` when it is importable and otherwise falls back to `unittest` discovery, so a fresh clone can run the suite before installing the development dependencies.

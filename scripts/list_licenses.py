@@ -1,4 +1,4 @@
-"""List declared dependencies and their versions, grouped by ecosystem.
+"""List declared dependencies with the license each one resolves to.
 
 This script is the offline source of truth for the pull-request "licenses"
 check. It reads dependency manifests with nothing but the Python standard
@@ -9,32 +9,45 @@ Scope:
 
 * Python manifests: ``requirements*.txt`` and ``pyproject.toml`` (PEP 621
   ``[project]`` and Poetry ``[tool.poetry]`` tables).
-* Node manifests: ``package.json`` and ``package-lock.json`` (the root
-  project's declared dependencies from the lockfile).
+* Node manifests: ``package-lock.json`` and ``package.json``. A lockfile is
+  preferred over a ``package.json`` in the same directory.
 
 Manifests are searched at the repository root and in ``ingest/``, ``worker/``
 and ``web/``. Output is one line per declared dependency, sorted by name,
-grouped by ecosystem, each line carrying the manifest it came from, so the
-listing is stable and diff-friendly.
+grouped by ecosystem, each line carrying the resolved license and the
+manifest it came from, so the listing is stable and diff-friendly.
 
-Offline listing is the default (and the only mode): the declared name and
-version constraint are printed as written. Resolving each dependency to a
-license by contacting a registry is intentionally out of scope.
+Licenses are resolved offline:
+
+* Python: installed distribution metadata first, then the license declared in
+  a local manifest.
+* Node: ``package-lock.json`` package entries first, then the license
+  declared in ``package.json``.
+
+A dependency whose license cannot be determined offline is printed as
+``unknown``; the row is never omitted.
 """
 
 import argparse
+import importlib.metadata
 import json
 import re
 import sys
 from pathlib import Path
-from typing import List, NamedTuple, Tuple
+from typing import Dict, List, NamedTuple, Tuple
 
 # Repository-root-relative directories to scan ("" is the root itself).
 SEARCH_DIRS = ["", "ingest", "worker", "web"]
 
-# Python and Node manifest file patterns within each searched directory.
+# Python manifest file patterns within each searched directory.
 PYTHON_GLOB = ["requirements*.txt", "pyproject.toml"]
-NODE_NAMES = ["package.json", "package-lock.json"]
+
+# Node manifest names; a lockfile supersedes the package.json beside it.
+NODE_LOCK = "package-lock.json"
+NODE_PACKAGE = "package.json"
+
+# The license shown for a dependency whose license cannot be resolved offline.
+UNKNOWN_LICENSE = "unknown"
 
 # A TOML basic or literal string. Dependency arrays use plain strings, so a
 # dedicated tokenizer is unnecessary.
@@ -57,6 +70,7 @@ class Dependency(NamedTuple):
     name: str
     version: str  # declared version constraint ("" when none is declared)
     manifest: str  # repository-root-relative manifest path
+    license: str  # resolved license identifier, or UNKNOWN_LICENSE
 
 
 class ManifestReport(NamedTuple):
@@ -65,6 +79,10 @@ class ManifestReport(NamedTuple):
     errors: List[str]
     has_python_manifests: bool
     has_node_manifests: bool
+
+
+# A resolved package name -> list of (version, license) seen in lockfiles.
+LockIndex = Dict[str, List[Tuple[str, str]]]
 
 
 def repo_root() -> Path:
@@ -85,10 +103,12 @@ def find_manifests(root) -> Tuple[List[Path], List[Path]]:
         base = root / rel
         for pattern in PYTHON_GLOB:
             python.extend(base.glob(pattern))
-        for name in NODE_NAMES:
-            candidate = base / name
-            if candidate.is_file():
-                node.append(candidate)
+        lock = base / NODE_LOCK
+        package = base / NODE_PACKAGE
+        if lock.is_file():
+            node.append(lock)
+        elif package.is_file():
+            node.append(package)
     python = sorted(set(python), key=lambda p: _rel(root, p))
     node = sorted(set(node), key=lambda p: _rel(root, p))
     return python, node
@@ -276,6 +296,80 @@ def parse_pyproject_text(text: str) -> List[Tuple[str, str]]:
     return results
 
 
+def _clean_license(value) -> str:
+    """Return a short, single-line license identifier from a manifest value."""
+    if isinstance(value, dict):
+        value = value.get("type") or value.get("name") or value.get("text") or ""
+    elif isinstance(value, list):
+        value = value[0] if value else ""
+        if isinstance(value, dict):
+            value = value.get("type") or value.get("name") or ""
+    if not isinstance(value, str):
+        return ""
+    identifier = value.strip().splitlines()[0].strip() if value.strip() else ""
+    if identifier.lower() in ("", "unknown", "none"):
+        return ""
+    return identifier
+
+
+def _toml_scalar(value: str) -> str:
+    """Return the string value of a simple TOML scalar."""
+    value = value.strip()
+    if not value:
+        return ""
+    if value[0] in ('"', "'"):
+        if len(value) >= 2 and value[-1] == value[0]:
+            return value[1:-1]
+        return value[1:]
+    return value
+
+
+def _toml_license(value: str) -> str:
+    """Return a license identifier from a TOML string or inline table."""
+    value = value.strip()
+    if value.startswith("{"):
+        match = re.search(r"\b(?:text|type|name)\s*=\s*[\"']([^\"']*)[\"']", value)
+        return _clean_license(match.group(1)) if match else ""
+    return _clean_license(_toml_scalar(value))
+
+
+def _toml_entries(text: str):
+    """Yield ``(table, key, raw_value)`` for simple TOML key/value lines."""
+    current = ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            match = re.match(r"^\[\[?([^\]]+)\]\]?", line)
+            if match:
+                current = match.group(1).strip()
+            continue
+        match = re.match(r"^([A-Za-z0-9_.-]+)\s*=\s*(.*)$", line)
+        if match:
+            yield current, match.group(1), match.group(2).strip()
+
+
+def parse_pyproject_identity(text: str) -> Tuple[str, str]:
+    """Return the project ``(name, license)`` declared in a pyproject.toml."""
+    project_name = project_license = ""
+    poetry_name = poetry_license = ""
+    for table, key, value in _toml_entries(text):
+        if table == "project":
+            if key == "name":
+                project_name = _toml_scalar(value)
+            elif key == "license":
+                project_license = _toml_license(value)
+        elif table == "tool.poetry":
+            if key == "name":
+                poetry_name = _toml_scalar(value)
+            elif key == "license":
+                poetry_license = _toml_license(value)
+    if project_name or project_license:
+        return project_name, project_license
+    return poetry_name, poetry_license
+
+
 def parse_package_json_text(text: str) -> List[Tuple[str, str]]:
     """Parse a ``package.json`` document into (name, version) pairs.
 
@@ -289,6 +383,16 @@ def parse_package_json_text(text: str) -> List[Tuple[str, str]]:
             for name in sorted(declared):
                 results.append((name, str(declared[name])))
     return results
+
+
+def parse_package_json_identity(text: str) -> Tuple[str, str]:
+    """Return the ``(name, license)`` declared by a package.json document."""
+    data = json.loads(text)
+    name = data.get("name")
+    license_value = data.get("license")
+    if license_value is None:
+        license_value = data.get("licenses")
+    return (str(name) if name else "", _clean_license(license_value))
 
 
 def parse_package_lock_text(text: str) -> List[Tuple[str, str]]:
@@ -317,9 +421,123 @@ def parse_package_lock_text(text: str) -> List[Tuple[str, str]]:
         if isinstance(declared, dict):
             for name in sorted(declared):
                 value = declared[name]
-                version = value.get("version", "") if isinstance(value, dict) else str(value)
+                version = (
+                    value.get("version", "")
+                    if isinstance(value, dict)
+                    else str(value)
+                )
                 results.append((name, version))
     return results
+
+
+def _name_from_package_path(path: str) -> str:
+    """Return the package name from a lockfile ``node_modules`` path."""
+    marker = "node_modules/"
+    index = path.rfind(marker)
+    if index == -1:
+        return ""
+    return path[index + len(marker) :]
+
+
+def parse_package_lock_licenses(text: str) -> List[Tuple[str, str, str]]:
+    """Return ``(name, version, license)`` for every package in a lockfile.
+
+    Reads the v2/v3 ``packages`` map, where each ``node_modules`` entry carries
+    the installed package's license, and the v1 nested ``dependencies`` tree.
+    Raises ``json.JSONDecodeError`` when the document is not valid JSON.
+    """
+    data = json.loads(text)
+    entries: List[Tuple[str, str, str]] = []
+
+    packages = data.get("packages")
+    if isinstance(packages, dict):
+        for path, entry in packages.items():
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name") or _name_from_package_path(path))
+            if not name:
+                continue
+            entries.append(
+                (
+                    name,
+                    str(entry.get("version", "")),
+                    _clean_license(entry.get("license")),
+                )
+            )
+
+    def walk(dependencies) -> None:
+        if not isinstance(dependencies, dict):
+            return
+        for name, entry in dependencies.items():
+            if not isinstance(entry, dict):
+                continue
+            version = str(entry.get("version", ""))
+            license_id = _clean_license(entry.get("license"))
+            entries.append((name, version, license_id))
+            walk(entry.get("dependencies"))
+
+    walk(data.get("dependencies"))
+    return entries
+
+
+def installed_python_license(name: str) -> str:
+    """Return the license of an installed Python distribution, or "".
+
+    Distribution metadata is the offline authority for what is installed.
+    Anything unexpected is treated as unavailable so one bad distribution does
+    not stop the listing.
+    """
+    try:
+        distribution = importlib.metadata.distribution(name)
+    except Exception:  # noqa: BLE001 - missing or unreadable metadata
+        return ""
+    try:
+        metadata = distribution.metadata
+        for field in ("License-Expression", "License"):
+            resolved = _clean_license(metadata.get(field))
+            if resolved:
+                return resolved
+        for classifier in metadata.get_all("Classifier") or []:
+            if classifier.startswith("License ::"):
+                parts = [
+                    part.strip() for part in classifier.split("::") if part.strip()
+                ]
+                if parts:
+                    return parts[-1]
+    except Exception:  # noqa: BLE001 - malformed metadata
+        return ""
+    return ""
+
+
+def _resolve_python_license(name: str, manifest_licenses: Dict[str, str]) -> str:
+    return installed_python_license(name) or manifest_licenses.get(name, "")
+
+
+def _resolve_node_license(
+    name: str, version: str, lock_index: LockIndex, manifest_licenses: Dict[str, str]
+) -> str:
+    entries = lock_index.get(name, [])
+    for entry_version, license_id in entries:
+        if license_id and (not version or entry_version == version):
+            return license_id
+    for _entry_version, license_id in entries:
+        if license_id:
+            return license_id
+    return manifest_licenses.get(name, "")
+
+
+def _dedupe(dependencies: List[Dependency]) -> List[Dependency]:
+    """Keep one row per (ecosystem, directory, name, version)."""
+    seen = set()
+    unique: List[Dependency] = []
+    for dependency in dependencies:
+        directory = Path(dependency.manifest).parent.as_posix()
+        key = (dependency.ecosystem, directory, dependency.name, dependency.version)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(dependency)
+    return unique
 
 
 def collect_dependencies(root) -> ManifestReport:
@@ -335,6 +553,11 @@ def collect_dependencies(root) -> ManifestReport:
     node_deps: List[Dependency] = []
     errors: List[str] = []
 
+    # License fallbacks declared by local project manifests, keyed by name.
+    python_manifest_licenses: Dict[str, str] = {}
+    node_manifest_licenses: Dict[str, str] = {}
+    node_lock_index: LockIndex = {}
+
     for path in python_manifests:
         relative = _rel(root, path)
         try:
@@ -344,6 +567,9 @@ def collect_dependencies(root) -> ManifestReport:
             continue
         try:
             if path.name == "pyproject.toml":
+                name, license_id = parse_pyproject_identity(text)
+                if name and license_id:
+                    python_manifest_licenses[name] = license_id
                 parsed = parse_pyproject_text(text)
             else:
                 parsed = parse_requirements_text(text)
@@ -351,7 +577,26 @@ def collect_dependencies(root) -> ManifestReport:
             errors.append(f"{relative}: {exc}")
             continue
         for name, version in parsed:
-            python_deps.append(Dependency("python", name, version, relative))
+            python_deps.append(Dependency("python", name, version, relative, ""))
+
+    # A lockfile supersedes a package.json in the same directory, but the
+    # package.json still supplies the project's own license as a fallback.
+    for lock_path in node_manifests:
+        if lock_path.name != NODE_LOCK:
+            continue
+        package_path = lock_path.parent / NODE_PACKAGE
+        if not package_path.is_file():
+            continue
+        relative = _rel(root, package_path)
+        try:
+            name, license_id = parse_package_json_identity(
+                package_path.read_text(encoding="utf-8")
+            )
+        except Exception as exc:  # noqa: BLE001 - keep listing other manifests
+            errors.append(f"{relative}: {exc}")
+            continue
+        if name and license_id:
+            node_manifest_licenses[name] = license_id
 
     for path in node_manifests:
         relative = _rel(root, path)
@@ -361,15 +606,47 @@ def collect_dependencies(root) -> ManifestReport:
             errors.append(f"{relative}: {exc}")
             continue
         try:
-            if path.name == "package.json":
+            if path.name == NODE_PACKAGE:
+                name, license_id = parse_package_json_identity(text)
+                if name and license_id:
+                    node_manifest_licenses[name] = license_id
                 parsed = parse_package_json_text(text)
             else:
+                name, license_id = parse_package_json_identity(text)
+                if name and license_id:
+                    node_manifest_licenses[name] = license_id
+                for entry_name, entry_version, entry_license in (
+                    parse_package_lock_licenses(text)
+                ):
+                    node_lock_index.setdefault(entry_name, []).append(
+                        (entry_version, entry_license)
+                    )
                 parsed = parse_package_lock_text(text)
         except Exception as exc:  # noqa: BLE001 - keep listing other manifests
             errors.append(f"{relative}: {exc}")
             continue
         for name, version in parsed:
-            node_deps.append(Dependency("node", name, version, relative))
+            node_deps.append(Dependency("node", name, version, relative, ""))
+
+    python_deps = [
+        dependency._replace(
+            license=_resolve_python_license(dependency.name, python_manifest_licenses)
+            or UNKNOWN_LICENSE
+        )
+        for dependency in _dedupe(python_deps)
+    ]
+    node_deps = [
+        dependency._replace(
+            license=_resolve_node_license(
+                dependency.name,
+                dependency.version,
+                node_lock_index,
+                node_manifest_licenses,
+            )
+            or UNKNOWN_LICENSE
+        )
+        for dependency in _dedupe(node_deps)
+    ]
 
     return ManifestReport(
         python_deps=python_deps,
@@ -390,9 +667,8 @@ def _sort_key(dependency: Dependency):
 
 
 def _format_dep(dependency: Dependency) -> str:
-    if dependency.version:
-        return f"{dependency.name} {dependency.version} ({dependency.manifest})"
-    return f"{dependency.name} ({dependency.manifest})"
+    version = f" {dependency.version}" if dependency.version else ""
+    return f"{dependency.name}{version} [{dependency.license}] ({dependency.manifest})"
 
 
 def render_report(
@@ -427,8 +703,8 @@ def render_report(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "List declared dependency names and versions, grouped by ecosystem, "
-            "without contacting any registry."
+            "List declared dependencies with the license each resolves to, "
+            "grouped by ecosystem, without contacting any registry."
         )
     )
     parser.add_argument(
@@ -436,8 +712,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=True,
         help=(
-            "list declared names and versions without contacting any registry "
-            "(default; network-backed license resolution is out of scope)"
+            "resolve licenses from local metadata without contacting any "
+            "registry (default and only mode)"
         ),
     )
     parser.add_argument(
