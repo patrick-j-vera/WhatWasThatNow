@@ -15,4 +15,3 @@ CREATE TABLE participant (
 );
 
 CREATE INDEX idx_participant_identifier_id ON participant(identifier_id);
-CREATE INDEX idx_participant_communication_id ON participant(communication_id);

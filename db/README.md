@@ -12,24 +12,27 @@ migrations later.
 | File | Creates |
 |------|---------|
 | `0001_create_source_file.sql` | `source_file` |
-| `0002_create_page.sql` | `page` |
-| `0003_create_communication.sql` | `communication`, index `idx_communication_sent_at` |
-| `0004_create_identifier.sql` | `identifier`, unique index `idx_identifier_type_value_unique` |
-| `0005_create_appearance.sql` | `appearance`, indexes `idx_appearance_source_file_id`, `idx_appearance_communication_id` |
-| `0006_create_participant.sql` | `participant`, indexes `idx_participant_identifier_id`, `idx_participant_communication_id` |
+| `0002_create_page.sql` | `page`, index `idx_page_source_file_id`, unique `(source_file_id, page_number)` |
+| `0003_create_communication.sql` | `communication`, indexes `idx_communication_sent_at`, `idx_communication_reply_to_id` |
+| `0004_create_identifier.sql` | `identifier`, unique index `idx_identifier_type_value_unique` over `(type, lower(trim(value)))` |
+| `0005_create_appearance.sql` | `appearance`, index `idx_appearance_source_file_id` |
+| `0006_create_participant.sql` | `participant`, index `idx_participant_identifier_id` |
 | `0007_create_passage.sql` | `passage`, indexes `idx_passage_page_id`, `idx_passage_communication_id` |
 | `0008_create_passage_fts.sql` | `passage_fts` (FTS5 virtual table) and its three sync triggers |
 | `0009_create_correction.sql` | `correction` |
 | `0010_create_pipeline_run.sql` | `pipeline_run`, index `idx_pipeline_run_source_file_id` |
 
-`identifier` also has a partial unique index over `(type, value)` for `email`
-and `phone` only, so an address or number is stored once while `alias` and
-`speaker label` values may repeat across documents.
+`identifier` also has a partial unique index over `(type, lower(trim(value)))`
+for `email` and `phone` only, so an address or number is stored once (compared
+case-insensitively and ignoring surrounding whitespace) while `alias` and
+`speaker label` values may repeat across documents. Importers should still
+store address and phone values trimmed and lower-case.
 
 `appearance` and `participant` are join tables, so they have composite primary
 keys instead of a surrogate `id`: `appearance` is keyed by
 `(communication_id, source_file_id)`, and `participant` by
-`(communication_id, identifier_id, role)`.
+`(communication_id, identifier_id, role)`. Their leading `communication_id`
+column is served by the primary-key index, so no separate index on it exists.
 
 ## Enumerated values
 
@@ -61,7 +64,8 @@ answer key writes `"unknown"` for `bcc`, `sent_date`, `sender` and
   with a precision other than `unknown`, such as
   `sent_at = '2026-11-12T09:14:00-05:00'` with `sent_at_precision = 'second'`.
   A `CHECK` (`communication_sent_at_unknown_check`) rejects every other
-  combination, including the literal string `'unknown'` in `sent_at`.
+  combination, including the literal string `'unknown'` and an empty or
+  whitespace-only `sent_at`.
 - `sent_at_precision` says how precisely a timestamp is known: `second` is an
   exact timestamp (the answer key's `sent_date_precision: "second"`), `day`
   and `month` say only that unit is known, and `unknown` says no date is known.
@@ -83,6 +87,9 @@ a child row:
   run history.
 - `ON DELETE RESTRICT` for rows that reference a durable parent: a
   `communication` that is replied to, and an `identifier` in use.
+
+`page` is unique on `(source_file_id, page_number)`, so re-extracting a file
+cannot create two pages with the same number for one file.
 
 ## Full-text index
 

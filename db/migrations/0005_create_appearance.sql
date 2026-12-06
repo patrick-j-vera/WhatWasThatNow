@@ -20,4 +20,3 @@ CREATE TABLE appearance (
 );
 
 CREATE INDEX idx_appearance_source_file_id ON appearance(source_file_id);
-CREATE INDEX idx_appearance_communication_id ON appearance(communication_id);

@@ -139,11 +139,11 @@ class MigrationsTest(unittest.TestCase):
         )
         return cursor.lastrowid
 
-    def insert_page(self, source_file_id):
+    def insert_page(self, source_file_id, page_number=1):
         cursor = self.connection.execute(
             "INSERT INTO page (source_file_id, page_number, text, ocr_confidence)"
             " VALUES (?, ?, ?, ?)",
-            (source_file_id, 1, "page text", 0.99),
+            (source_file_id, page_number, "page text", 0.99),
         )
         return cursor.lastrowid
 
@@ -289,10 +289,25 @@ class ConstraintTest(MigrationsTest):
         with self.assertRaises(sqlite3.IntegrityError):
             self.insert_identifier("phone", "+15551234567")
 
+    def test_identifier_addresses_ignore_case_and_surrounding_whitespace(self):
+        self.insert_identifier("email", "someone@example.com")
+        for value in ("Someone@Example.com", " someone@example.com "):
+            with self.subTest(value=value):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.insert_identifier("email", value)
+
     def test_repeated_speaker_labels_are_allowed(self):
         first = self.insert_identifier("speaker label", "Speaker 1")
         second = self.insert_identifier("speaker label", "Speaker 1")
         self.assertNotEqual(first, second)
+
+    def test_page_numbers_are_unique_within_a_file(self):
+        first_file = self.insert_source_file(sha256="c" * 64)
+        second_file = self.insert_source_file(sha256="d" * 64)
+        self.insert_page(first_file, page_number=1)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.insert_page(first_file, page_number=1)
+        self.insert_page(second_file, page_number=1)
 
     def test_each_enumerated_check_rejects_a_value_outside_its_set(self):
         self.insert_source_file()
@@ -424,6 +439,9 @@ class UnknownConventionTest(MigrationsTest):
             ("2026-11-12T09:14:00-05:00", None),
             ("unknown", "second"),
             ("unknown", "unknown"),
+            ("", "second"),
+            ("   ", "day"),
+            ("\t", "second"),
         ]
         for sent_at, precision in cases:
             with self.subTest(sent_at=sent_at, precision=precision):

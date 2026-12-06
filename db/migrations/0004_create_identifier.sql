@@ -6,9 +6,11 @@
 -- identifier whose value is a placeholder (RULE-3). Email addresses and phone
 -- numbers are durable identities, so (type, value) is unique for those types: a
 -- re-import must reuse the existing identifier instead of splitting one
--- identity's history across two rows. Alias and speaker label values may
--- legitimately repeat (many transcripts have a "Speaker 1"), so the unique
--- index is partial.
+-- identity's history across two rows. The index compares lower(trim(value)), so
+-- a different case or stray whitespace cannot create a second row for one
+-- address; importers should still store values trimmed and lower-case. Alias
+-- and speaker label values may legitimately repeat (many transcripts have a
+-- "Speaker 1"), so the unique index is partial.
 
 CREATE TABLE identifier (
   id INTEGER PRIMARY KEY,
@@ -22,5 +24,5 @@ CREATE TABLE identifier (
 );
 
 CREATE UNIQUE INDEX idx_identifier_type_value_unique
-  ON identifier(type, value)
+  ON identifier(type, lower(trim(value)))
   WHERE type IN ('email', 'phone');
