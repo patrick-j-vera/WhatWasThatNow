@@ -4,7 +4,8 @@ Invented sample documents for WhatWasThatNow. Everything in this
 directory is fictional: the people, organizations, product names, dates
 and events are invented, and no real name, address, phone number,
 account number or case detail appears here. Email addresses use the
-reserved example domains example.com, example.org and example.net.
+reserved example domains example.com, example.org and example.net, and
+the phone number below uses the fictional 555 range.
 
 Regenerate the corpus with:
 
@@ -13,6 +14,11 @@ Regenerate the corpus with:
 The generator uses only the Python standard library and is fully
 deterministic: running it twice on a clean tree produces byte-identical
 files.
+
+## People
+
+- Priya Nandakumar uses two email addresses, priya.nandakumar@example.com and priya.nandakumar@example.net, and the phone number +1 555 010 0182. The two addresses appear in different emails, never in the same header.
+- Amara Diallo (amara.diallo@example.com) is the recipient added late to the four-email thread: they are not a To or Cc recipient of the first message, and join as a Cc on the fourth message of thread-launch-schedule.pdf.
 
 ## Files
 

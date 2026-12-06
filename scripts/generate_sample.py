@@ -114,6 +114,35 @@ class CorpusFile:
     emails: Tuple[Email, ...] = ()
 
 
+@dataclass(frozen=True)
+class Person:
+    """One invented person and the identifiers they can be reached by.
+
+    ``primary_email`` is the address used on most messages; ``other_emails``
+    holds any additional addresses that later phases must notice belong to the
+    same person. ``phone`` is an optional phone number in the fictional 555
+    range. Headers are rendered from these identifiers, never typed by hand
+    twice, so the corpus, the README and the tests share one source of truth.
+    """
+
+    name: str
+    primary_email: str
+    other_emails: Tuple[str, ...] = ()
+    phone: str = ""
+
+    def header(self, email: str | None = None) -> str:
+        """Return a ``Name <address>`` header for one of this person's emails."""
+        return f"{self.name} <{email or self.primary_email}>"
+
+    @property
+    def primary_header(self) -> str:
+        return self.header()
+
+    @property
+    def all_emails(self) -> Tuple[str, ...]:
+        return (self.primary_email, *self.other_emails)
+
+
 def _display_name(address: str) -> str:
     """Return the human name part of a ``Name <address>`` header field."""
     return address.split(" <")[0]
@@ -136,13 +165,63 @@ def quote_of(email: Email) -> Tuple[str, ...]:
 # Harborlight Robotics uses example.com, its supplier Fieldstone Logistics uses
 # example.org, and the outside reviewer Marigold Consulting uses example.net.
 
-PRIYA = "Priya Nandakumar <priya.nandakumar@example.com>"
-MARA = "Mara Chen-Fernandez <mara.chen-fernandez@example.com>"
-TOMAS = "Tomas Okonkwo <tomas.okonkwo@example.com>"
-AMARA = "Amara Diallo <amara.diallo@example.com>"
-LENA = "Lena Ruiz <lena.ruiz@example.com>"
-DIEGO = "Diego Santos <diego.santos@example.org>"
-SAM = "Sam Whitfield <sam.whitfield@example.net>"
+PRIYA_PERSON = Person(
+    name="Priya Nandakumar",
+    primary_email="priya.nandakumar@example.com",
+    other_emails=("priya.nandakumar@example.net",),
+    phone="+1 555 010 0182",
+)
+MARA_PERSON = Person(
+    name="Mara Chen-Fernandez",
+    primary_email="mara.chen-fernandez@example.com",
+)
+TOMAS_PERSON = Person(
+    name="Tomas Okonkwo",
+    primary_email="tomas.okonkwo@example.com",
+)
+AMARA_PERSON = Person(
+    name="Amara Diallo",
+    primary_email="amara.diallo@example.com",
+)
+LENA_PERSON = Person(
+    name="Lena Ruiz",
+    primary_email="lena.ruiz@example.com",
+)
+DIEGO_PERSON = Person(
+    name="Diego Santos",
+    primary_email="diego.santos@example.org",
+)
+SAM_PERSON = Person(
+    name="Sam Whitfield",
+    primary_email="sam.whitfield@example.net",
+)
+
+PEOPLE: Tuple[Person, ...] = (
+    PRIYA_PERSON,
+    MARA_PERSON,
+    TOMAS_PERSON,
+    AMARA_PERSON,
+    LENA_PERSON,
+    DIEGO_PERSON,
+    SAM_PERSON,
+)
+
+# The P1-T2 features: one person with two addresses and a phone number, and
+# one recipient added late to the four-email thread.
+TWO_ADDRESS_PERSON = PRIYA_PERSON
+LATE_RECIPIENT = AMARA_PERSON
+
+# Header strings rendered from the people data, used inside the email records
+# below. PRIYA_ALT is the two-address person's second address; it appears in
+# its own emails and never in the same header as the primary address.
+PRIYA = PRIYA_PERSON.primary_header
+PRIYA_ALT = PRIYA_PERSON.header(PRIYA_PERSON.other_emails[0])
+MARA = MARA_PERSON.primary_header
+TOMAS = TOMAS_PERSON.primary_header
+AMARA = AMARA_PERSON.primary_header
+LENA = LENA_PERSON.primary_header
+DIEGO = DIEGO_PERSON.primary_header
+SAM = SAM_PERSON.primary_header
 
 
 def _single(name: str, description: str, email: Email) -> CorpusFile:
@@ -198,7 +277,7 @@ _thread_email_3 = Email(
 _thread_email_4 = Email(
     from_address=PRIYA,
     to=(MARA, TOMAS),
-    cc=(),
+    cc=(AMARA,),
     subject="Re: Porter launch schedule - battery status",
     date="Thu, 12 Nov 2026 13:20:00 -0500",
     body=(
@@ -247,7 +326,7 @@ _email_redlines_reply = Email(
 
 _email_launch_review_draft = Email(
     from_address=SAM,
-    to=(PRIYA,),
+    to=(PRIYA_ALT,),
     cc=(),
     subject="Launch review draft",
     date="Fri, 13 Nov 2026 09:22:00 -0500",
@@ -261,7 +340,7 @@ _email_launch_review_draft = Email(
 
 _email_budget_overage = Email(
     from_address=AMARA,
-    to=(PRIYA,),
+    to=(PRIYA_ALT,),
     cc=(),
     subject="Launch budget - battery overage",
     date="Mon, 16 Nov 2026 10:11:00 -0500",
@@ -320,6 +399,10 @@ _email_new_date = Email(
         "With the packs on site, the pilot is set for Monday 23 November.",
         "Mara will confirm the inspection result first; nothing ships to the "
         "test site before that.",
+        "",
+        "--",
+        PRIYA_PERSON.name,
+        PRIYA_PERSON.phone,
     ),
 )
 
@@ -593,6 +676,18 @@ def all_email_addresses() -> List[str]:
 
 def validate_corpus() -> None:
     """Fail loudly if the invented corpus breaks the safety rules."""
+    for person in PEOPLE:
+        for address in person.all_emails:
+            domain = address.rsplit("@", 1)[1].lower()
+            if domain not in RESERVED_DOMAINS:
+                raise ValueError(
+                    f"email address {address!r} uses a non-reserved domain"
+                )
+        if person.phone and "555" not in person.phone:
+            raise ValueError(
+                f"phone number {person.phone!r} is not in the fictional 555 range"
+            )
+
     for address in all_email_addresses():
         domain = address.rsplit("@", 1)[1].lower()
         if domain not in RESERVED_DOMAINS:
@@ -609,6 +704,10 @@ def validate_corpus() -> None:
         parts.append(email.date)
         parts.extend(email.body)
         parts.extend(email.quoted)
+    for person in PEOPLE:
+        parts.extend(person.all_emails)
+        if person.phone:
+            parts.append(person.phone)
     parts.extend(SCAN_LINES)
     lowered = "\n".join(parts).lower()
     for forbidden in FORBIDDEN_STRINGS:
@@ -852,7 +951,22 @@ def _scanned_bitmap(text_lines, width=612, height=792, scale=3, left=40, top=60)
 # ---------------------------------------------------------------------------
 
 
+def thread_join(person: Person) -> Tuple[int, Email, str]:
+    """Return ``(index, email, role)`` for the first thread message where
+    ``person`` is a To or Cc recipient."""
+    for index, email in enumerate(THREAD_EMAILS):
+        header = person.primary_header
+        if header in email.cc:
+            return index, email, "Cc"
+        if header in email.to:
+            return index, email, "To"
+    raise ValueError(f"{person.name} is not a recipient of the thread")
+
+
 def _render_readme_text() -> str:
+    two = TWO_ADDRESS_PERSON
+    late_index, _, late_role = thread_join(LATE_RECIPIENT)
+    ordinal = ("first", "second", "third", "fourth", "fifth")[late_index]
     lines = [
         "# data/sample",
         "",
@@ -860,7 +974,8 @@ def _render_readme_text() -> str:
         "directory is fictional: the people, organizations, product names, dates",
         "and events are invented, and no real name, address, phone number,",
         "account number or case detail appears here. Email addresses use the",
-        "reserved example domains example.com, example.org and example.net.",
+        "reserved example domains example.com, example.org and example.net, and",
+        "the phone number below uses the fictional 555 range.",
         "",
         "Regenerate the corpus with:",
         "",
@@ -869,6 +984,16 @@ def _render_readme_text() -> str:
         "The generator uses only the Python standard library and is fully",
         "deterministic: running it twice on a clean tree produces byte-identical",
         "files.",
+        "",
+        "## People",
+        "",
+        f"- {two.name} uses two email addresses, {two.primary_email} and "
+        f"{two.other_emails[0]}, and the phone number {two.phone}. The two "
+        f"addresses appear in different emails, never in the same header.",
+        f"- {LATE_RECIPIENT.name} ({LATE_RECIPIENT.primary_email}) is the "
+        f"recipient added late to the four-email thread: they are not a To or "
+        f"Cc recipient of the first message, and join as a {late_role} on the "
+        f"{ordinal} message of thread-launch-schedule.pdf.",
         "",
         "## Files",
         "",

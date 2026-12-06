@@ -364,6 +364,115 @@ class SampleDataTest(unittest.TestCase):
         self.assertGreater(max(xs) - min(xs), width // 4)
         self.assertGreater(max(ys) - min(ys), height // 4)
 
+    # --- two-address person and late-added recipient ---------------------
+
+    def test_two_address_person_has_two_addresses_and_a_fictional_phone(self):
+        person = generate_sample.TWO_ADDRESS_PERSON
+        self.assertEqual(len(person.other_emails), 1)
+        secondary = person.other_emails[0]
+        self.assertNotEqual(secondary, person.primary_email)
+        self.assertRegex(person.phone, r"555")
+        for address in person.all_emails:
+            self.assertIn(
+                address.rsplit("@", 1)[1].lower(),
+                generate_sample.RESERVED_DOMAINS,
+            )
+
+    def test_two_address_person_addresses_appear_in_different_emails(self):
+        person = generate_sample.TWO_ADDRESS_PERSON
+        primary = person.primary_email
+        secondary = person.other_emails[0]
+        primary_emails = []
+        secondary_emails = []
+        for email in set(generate_sample.iter_emails()):
+            headers = (email.from_address, *email.to, *email.cc)
+            has_primary = any(primary in header for header in headers)
+            has_secondary = any(secondary in header for header in headers)
+            self.assertFalse(
+                has_primary and has_secondary,
+                f"{email.subject} carries both of {person.name}'s addresses",
+            )
+            if has_primary:
+                primary_emails.append(email)
+            if has_secondary:
+                secondary_emails.append(email)
+        self.assertGreaterEqual(
+            len(primary_emails),
+            3,
+            "primary address should appear in several emails",
+        )
+        self.assertGreaterEqual(
+            len(secondary_emails),
+            2,
+            "second address should appear in at least two emails",
+        )
+
+    def test_two_address_person_phone_appears_in_a_body_line(self):
+        person = generate_sample.TWO_ADDRESS_PERSON
+        found = [
+            email
+            for email in set(generate_sample.iter_emails())
+            if person.phone in email.body
+            or person.phone in " ".join(email.body)
+        ]
+        self.assertGreaterEqual(
+            len(found), 1, "phone number never appears in an email body"
+        )
+
+    def test_late_added_recipient_is_absent_from_first_and_present_later(self):
+        recipient = generate_sample.LATE_RECIPIENT
+        header = recipient.primary_header
+        first = generate_sample.THREAD_EMAILS[0]
+        self.assertNotIn(header, first.to)
+        self.assertNotIn(header, first.cc)
+
+        join_index, join_email, join_role = generate_sample.thread_join(recipient)
+        self.assertGreater(
+            join_index, 0, "late recipient is already on the first message"
+        )
+        self.assertIn(join_role, ("To", "Cc"))
+        self.assertTrue(
+            header in join_email.to or header in join_email.cc,
+            "thread_join points at a message where the recipient is absent",
+        )
+        for email in generate_sample.THREAD_EMAILS[:join_index]:
+            self.assertNotIn(header, email.to)
+            self.assertNotIn(header, email.cc)
+
+    def test_generated_pdf_identifiers_agree_with_people_data(self):
+        expected_addresses = {
+            address
+            for person in generate_sample.PEOPLE
+            for address in person.all_emails
+        }
+        expected_phones = {
+            person.phone for person in generate_sample.PEOPLE if person.phone
+        }
+
+        found_addresses = set()
+        joined_text = ""
+        for corpus_file in generate_sample.CORPUS:
+            if corpus_file.kind == "scan":
+                continue
+            strings = _text_pdf_strings(self.read_sample(corpus_file.name))
+            joined_text += " ".join(strings) + " "
+            for string in strings:
+                found_addresses.update(_EMAIL_ADDRESS_RE.findall(string))
+
+        self.assertEqual(found_addresses, expected_addresses)
+        for phone in expected_phones:
+            self.assertIn(phone, joined_text)
+
+    def test_readme_names_two_address_person_and_late_recipient(self):
+        readme = (SAMPLE_DIR / "README.md").read_text(encoding="utf-8")
+        two = generate_sample.TWO_ADDRESS_PERSON
+        late = generate_sample.LATE_RECIPIENT
+        self.assertIn(two.name, readme)
+        for address in two.all_emails:
+            self.assertIn(address, readme)
+        self.assertIn(two.phone, readme)
+        self.assertIn(late.name, readme)
+
     # --- determinism and isolation ----------------------------------------
 
     def test_regeneration_is_deterministic(self):
@@ -410,6 +519,11 @@ class SampleDataTest(unittest.TestCase):
                 )
             )
             text += "\n"
+        for person in generate_sample.PEOPLE:
+            text += "\n" + person.name
+            text += "\n" + "\n".join(person.all_emails)
+            if person.phone:
+                text += "\n" + person.phone
         text += "\n".join(generate_sample.SCAN_LINES)
         text += "\n" + (SAMPLE_DIR / "README.md").read_text(encoding="utf-8")
         lowered = text.lower()
