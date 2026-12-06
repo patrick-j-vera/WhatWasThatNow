@@ -1,0 +1,5 @@
+# Per-repo no-mistakes overrides.
+# Declaring the commands keeps the Test and Lint steps running deterministic
+# commands instead of spawning an agent to discover how to test.
+commands:
+  test: python3 -m unittest discover -s tests -v
