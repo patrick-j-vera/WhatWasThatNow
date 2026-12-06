@@ -6,6 +6,7 @@ dependencies exist.
 """
 
 import os
+import re
 import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,8 +40,14 @@ class RepoLayoutTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(path), "missing AGENTS.md")
         with open(path, "r", encoding="utf-8") as f:
             text = f.read()
-        self.assertIn("docs/plan.md", text)
-        self.assertIn("section 0", text.lower())
+        references = re.findall(r"[\w./-]+\.md", text)
+        self.assertTrue(references, "AGENTS.md references no markdown path")
+        referenced = re.sub(r"[.,;:]+$", "", references[0])
+        plan_path = os.path.join(REPO_ROOT, referenced)
+        self.assertTrue(os.path.isfile(plan_path), f"missing {referenced}")
+        with open(plan_path, "r", encoding="utf-8") as f:
+            headings = {line.strip() for line in f}
+        self.assertIn("0. How to use this document", headings)
 
 
 if __name__ == "__main__":
