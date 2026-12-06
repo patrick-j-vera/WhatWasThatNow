@@ -488,7 +488,11 @@ class SampleDataTest(unittest.TestCase):
     def test_committed_corpus_matches_generator_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             generate_sample.generate(Path(tmp))
-            expected_names = {"README.md"} | {
+            expected_names = {
+                "README.md",
+                generate_sample.ANSWER_KEY_JSON,
+                generate_sample.ANSWER_KEY_MD,
+            } | {
                 corpus_file.name for corpus_file in generate_sample.CORPUS
             }
             committed = {

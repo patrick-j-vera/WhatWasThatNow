@@ -1,0 +1,919 @@
+{
+  "emails": [
+    {
+      "author": {
+        "address": "priya.nandakumar@example.com",
+        "name": "Priya Nandakumar"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [
+        "thread-member",
+        "late-added-recipient"
+      ],
+      "file": "thread-launch-schedule.pdf",
+      "id": "thread-launch-schedule.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Thu, 12 Nov 2026 09:14:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Porter launch schedule - battery status",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "mara.chen-fernandez@example.com",
+          "name": "Mara Chen-Fernandez"
+        },
+        {
+          "address": "tomas.okonkwo@example.com",
+          "name": "Tomas Okonkwo"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "mara.chen-fernandez@example.com",
+        "name": "Mara Chen-Fernandez"
+      },
+      "bcc": [],
+      "cc": [
+        {
+          "address": "tomas.okonkwo@example.com",
+          "name": "Tomas Okonkwo"
+        }
+      ],
+      "demonstrations": [
+        "thread-member",
+        "late-added-recipient"
+      ],
+      "file": "thread-launch-schedule.pdf",
+      "id": "thread-launch-schedule.pdf#2",
+      "page": 2,
+      "position": 2,
+      "quoted_text_location": "below the author's own text on the same page",
+      "quotes_email_id": "thread-launch-schedule.pdf#1",
+      "sent_date": "Thu, 12 Nov 2026 10:02:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Re: Porter launch schedule - battery status",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "priya.nandakumar@example.com",
+          "name": "Priya Nandakumar"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "tomas.okonkwo@example.com",
+        "name": "Tomas Okonkwo"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [
+        "thread-member",
+        "late-added-recipient"
+      ],
+      "file": "thread-launch-schedule.pdf",
+      "id": "thread-launch-schedule.pdf#3",
+      "page": 3,
+      "position": 3,
+      "quoted_text_location": "below the author's own text on the same page",
+      "quotes_email_id": "thread-launch-schedule.pdf#2",
+      "sent_date": "Thu, 12 Nov 2026 11:45:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Re: Porter launch schedule - battery status",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "priya.nandakumar@example.com",
+          "name": "Priya Nandakumar"
+        },
+        {
+          "address": "mara.chen-fernandez@example.com",
+          "name": "Mara Chen-Fernandez"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "priya.nandakumar@example.com",
+        "name": "Priya Nandakumar"
+      },
+      "bcc": [],
+      "cc": [
+        {
+          "address": "amara.diallo@example.com",
+          "name": "Amara Diallo"
+        }
+      ],
+      "demonstrations": [
+        "thread-member",
+        "late-added-recipient"
+      ],
+      "file": "thread-launch-schedule.pdf",
+      "id": "thread-launch-schedule.pdf#4",
+      "page": 4,
+      "position": 4,
+      "quoted_text_location": "below the author's own text on the same page",
+      "quotes_email_id": "thread-launch-schedule.pdf#3",
+      "sent_date": "Thu, 12 Nov 2026 13:20:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Re: Porter launch schedule - battery status",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "mara.chen-fernandez@example.com",
+          "name": "Mara Chen-Fernandez"
+        },
+        {
+          "address": "tomas.okonkwo@example.com",
+          "name": "Tomas Okonkwo"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "lena.ruiz@example.com",
+        "name": "Lena Ruiz"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-01-fieldstone-redlines.pdf",
+      "id": "email-01-fieldstone-redlines.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Wed, 11 Nov 2026 16:05:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Fieldstone supply agreement - redlines",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "priya.nandakumar@example.com",
+          "name": "Priya Nandakumar"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "priya.nandakumar@example.com",
+        "name": "Priya Nandakumar"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-02-re-redlines.pdf",
+      "id": "email-02-re-redlines.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": "below the author's own text on the same page",
+      "quotes_email_id": "email-01-fieldstone-redlines.pdf#1",
+      "sent_date": "Thu, 12 Nov 2026 08:31:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Re: Fieldstone supply agreement - redlines",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "lena.ruiz@example.com",
+          "name": "Lena Ruiz"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "sam.whitfield@example.net",
+        "name": "Sam Whitfield"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-03-launch-review-draft.pdf",
+      "id": "email-03-launch-review-draft.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Fri, 13 Nov 2026 09:22:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Launch review draft",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "priya.nandakumar@example.net",
+          "name": "Priya Nandakumar"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "amara.diallo@example.com",
+        "name": "Amara Diallo"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-04-launch-budget-overage.pdf",
+      "id": "email-04-launch-budget-overage.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Mon, 16 Nov 2026 10:11:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Launch budget - battery overage",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "priya.nandakumar@example.net",
+          "name": "Priya Nandakumar"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "diego.santos@example.org",
+        "name": "Diego Santos"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-05-battery-shipment-confirmation.pdf",
+      "id": "email-05-battery-shipment-confirmation.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Mon, 16 Nov 2026 11:03:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Battery shipment confirmation",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "tomas.okonkwo@example.com",
+          "name": "Tomas Okonkwo"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "tomas.okonkwo@example.com",
+        "name": "Tomas Okonkwo"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-06-re-battery-shipment.pdf",
+      "id": "email-06-re-battery-shipment.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": "below the author's own text on the same page",
+      "quotes_email_id": "email-05-battery-shipment-confirmation.pdf#1",
+      "sent_date": "Mon, 16 Nov 2026 11:47:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Re: Battery shipment confirmation",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "diego.santos@example.org",
+          "name": "Diego Santos"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "mara.chen-fernandez@example.com",
+        "name": "Mara Chen-Fernandez"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-07-battery-inspection-plan.pdf",
+      "id": "email-07-battery-inspection-plan.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Mon, 16 Nov 2026 12:30:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Battery pack inspection - Monday",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "tomas.okonkwo@example.com",
+          "name": "Tomas Okonkwo"
+        },
+        {
+          "address": "priya.nandakumar@example.com",
+          "name": "Priya Nandakumar"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "priya.nandakumar@example.com",
+        "name": "Priya Nandakumar"
+      },
+      "bcc": [],
+      "cc": [
+        {
+          "address": "amara.diallo@example.com",
+          "name": "Amara Diallo"
+        },
+        {
+          "address": "lena.ruiz@example.com",
+          "name": "Lena Ruiz"
+        }
+      ],
+      "demonstrations": [],
+      "file": "email-08-pilot-new-date.pdf",
+      "id": "email-08-pilot-new-date.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Tue, 17 Nov 2026 09:05:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Porter pilot - new date",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "mara.chen-fernandez@example.com",
+          "name": "Mara Chen-Fernandez"
+        },
+        {
+          "address": "tomas.okonkwo@example.com",
+          "name": "Tomas Okonkwo"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "lena.ruiz@example.com",
+        "name": "Lena Ruiz"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-09-retainer-invoice.pdf",
+      "id": "email-09-retainer-invoice.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Tue, 17 Nov 2026 14:20:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Retainer invoice - November",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "amara.diallo@example.com",
+          "name": "Amara Diallo"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "amara.diallo@example.com",
+        "name": "Amara Diallo"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-10-re-retainer-invoice.pdf",
+      "id": "email-10-re-retainer-invoice.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": "below the author's own text on the same page",
+      "quotes_email_id": "email-09-retainer-invoice.pdf#1",
+      "sent_date": "Wed, 18 Nov 2026 09:00:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Re: Retainer invoice - November",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "lena.ruiz@example.com",
+          "name": "Lena Ruiz"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "sam.whitfield@example.net",
+        "name": "Sam Whitfield"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-11-launch-review-final-notes.pdf",
+      "id": "email-11-launch-review-final-notes.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Wed, 18 Nov 2026 15:45:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Launch review - final notes",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "priya.nandakumar@example.com",
+          "name": "Priya Nandakumar"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "mara.chen-fernandez@example.com",
+        "name": "Mara Chen-Fernandez"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [],
+      "file": "email-12-battery-test-results.pdf",
+      "id": "email-12-battery-test-results.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Thu, 19 Nov 2026 10:10:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Battery pack test results",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "priya.nandakumar@example.com",
+          "name": "Priya Nandakumar"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "priya.nandakumar@example.com",
+        "name": "Priya Nandakumar"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [
+        "duplicate-copy"
+      ],
+      "file": "email-13-status-call-agenda-a.pdf",
+      "id": "email-13-status-call-agenda-a.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Thu, 19 Nov 2026 16:30:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Friday status call",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "lena.ruiz@example.com",
+          "name": "Lena Ruiz"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "priya.nandakumar@example.com",
+        "name": "Priya Nandakumar"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [
+        "duplicate-copy"
+      ],
+      "file": "email-13-status-call-agenda-b.pdf",
+      "id": "email-13-status-call-agenda-b.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": null,
+      "quotes_email_id": null,
+      "sent_date": "Thu, 19 Nov 2026 16:30:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Friday status call",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "lena.ruiz@example.com",
+          "name": "Lena Ruiz"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "tomas.okonkwo@example.com",
+        "name": "Tomas Okonkwo"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [
+        "altered-copy"
+      ],
+      "file": "email-14-forward-shipment-a.pdf",
+      "id": "email-14-forward-shipment-a.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": "below the author's own text on the same page",
+      "quotes_email_id": "email-05-battery-shipment-confirmation.pdf#1",
+      "sent_date": "Mon, 16 Nov 2026 13:05:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Fwd: Battery shipment confirmation",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "amara.diallo@example.com",
+          "name": "Amara Diallo"
+        }
+      ],
+      "unknown_values": []
+    },
+    {
+      "author": {
+        "address": "tomas.okonkwo@example.com",
+        "name": "Tomas Okonkwo"
+      },
+      "bcc": [],
+      "cc": [],
+      "demonstrations": [
+        "altered-copy"
+      ],
+      "file": "email-14-forward-shipment-b.pdf",
+      "id": "email-14-forward-shipment-b.pdf#1",
+      "page": 1,
+      "position": 1,
+      "quoted_text_location": "below the author's own text on the same page",
+      "quotes_email_id": "email-05-battery-shipment-confirmation.pdf#1",
+      "sent_date": "Mon, 16 Nov 2026 13:05:00 -0500",
+      "sent_date_precision": "second",
+      "subject": "Fwd: Battery shipment confirmation",
+      "time_zone": "-0500",
+      "to": [
+        {
+          "address": "amara.diallo@example.com",
+          "name": "Amara Diallo"
+        }
+      ],
+      "unknown_values": []
+    }
+  ],
+  "files": [
+    {
+      "demonstrations": [
+        "thread-member",
+        "late-added-recipient"
+      ],
+      "description": "A four-email thread in one PDF about the Porter launch schedule; each later email quotes the earlier one.",
+      "kind": "thread",
+      "name": "thread-launch-schedule.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single email: counsel sends redlines on the supplier agreement.",
+      "kind": "single",
+      "name": "email-01-fieldstone-redlines.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single reply email quoting the redlines message.",
+      "kind": "single",
+      "name": "email-02-re-redlines.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single email: the outside reviewer sends a draft.",
+      "kind": "single",
+      "name": "email-03-launch-review-draft.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single email: finance flags a battery budget overage.",
+      "kind": "single",
+      "name": "email-04-launch-budget-overage.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single email: the supplier confirms the battery shipment.",
+      "kind": "single",
+      "name": "email-05-battery-shipment-confirmation.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single reply email quoting the shipment confirmation.",
+      "kind": "single",
+      "name": "email-06-re-battery-shipment.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single email: the inspection plan for the battery packs.",
+      "kind": "single",
+      "name": "email-07-battery-inspection-plan.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single email: the pilot date is announced.",
+      "kind": "single",
+      "name": "email-08-pilot-new-date.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single email: counsel sends the November invoice.",
+      "kind": "single",
+      "name": "email-09-retainer-invoice.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single reply email quoting the invoice message.",
+      "kind": "single",
+      "name": "email-10-re-retainer-invoice.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single email: the outside reviewer sends final notes.",
+      "kind": "single",
+      "name": "email-11-launch-review-final-notes.pdf"
+    },
+    {
+      "demonstrations": [],
+      "description": "Single email: the battery test results are reported.",
+      "kind": "single",
+      "name": "email-12-battery-test-results.pdf"
+    },
+    {
+      "demonstrations": [
+        "duplicate-copy"
+      ],
+      "description": "First copy of the genuine duplicate: identical to email-13-status-call-agenda-b.pdf.",
+      "kind": "single",
+      "name": "email-13-status-call-agenda-a.pdf"
+    },
+    {
+      "demonstrations": [
+        "duplicate-copy"
+      ],
+      "description": "Second copy of the genuine duplicate: identical to email-13-status-call-agenda-a.pdf.",
+      "kind": "single",
+      "name": "email-13-status-call-agenda-b.pdf"
+    },
+    {
+      "demonstrations": [
+        "altered-copy"
+      ],
+      "description": "First copy of the altered quote: the quoted shipment text is accurate.",
+      "kind": "single",
+      "name": "email-14-forward-shipment-a.pdf"
+    },
+    {
+      "demonstrations": [
+        "altered-copy"
+      ],
+      "description": "Second copy of the altered quote: the same forward with changed wording inside the quoted text.",
+      "kind": "single",
+      "name": "email-14-forward-shipment-b.pdf"
+    },
+    {
+      "demonstrations": [
+        "scanned-page"
+      ],
+      "description": "A scanned readiness note rendered as an image-only page with no text layer; only OCR can recover its words.",
+      "kind": "scan",
+      "name": "scan-launch-readiness-note.pdf"
+    }
+  ],
+  "meta": {
+    "corpus": "data/sample",
+    "generated_by": "scripts/generate_sample.py",
+    "note": "The answer key and the corpus are invented. It records every email occurrence, participant facts and the ten test searches later phases are graded on. Missing values are stated as unknown rather than guessed.",
+    "title": "WhatWasThatNow sample answer key"
+  },
+  "participants": {
+    "altered_pair": {
+      "accurate_copy": "email-14-forward-shipment-a.pdf",
+      "altered_copy": "email-14-forward-shipment-b.pdf",
+      "differing_wording": {
+        "accurate_lines": [
+          "> Confirmed: the truck with the forty battery packs will reach your dock today by 14:00.",
+          "> The driver will call your receiving line when he is fifteen minutes out."
+        ],
+        "altered_lines": [
+          "> Confirmed: the truck with the forty battery packs will reach your dock on Monday by 14:00.",
+          "> The driver will call your receiving line when he is an hour out."
+        ]
+      },
+      "file_a": "email-14-forward-shipment-a.pdf",
+      "file_b": "email-14-forward-shipment-b.pdf",
+      "summary": "The altered copy changes 'today' to 'on Monday' and 'fifteen minutes out' to 'an hour out' inside the quoted shipment text; the author's own words are unchanged."
+    },
+    "duplicate_pair": {
+      "authoritative": "email-13-status-call-agenda-a.pdf",
+      "counts_once": true,
+      "file_a": "email-13-status-call-agenda-a.pdf",
+      "file_b": "email-13-status-call-agenda-b.pdf",
+      "note": "The two files are byte-identical copies of the same email. The message counts once, and email-13-status-call-agenda-a.pdf is the authoritative copy."
+    },
+    "late_added_recipient": {
+      "absent_from": [
+        "thread-launch-schedule.pdf#1",
+        "thread-launch-schedule.pdf#2",
+        "thread-launch-schedule.pdf#3"
+      ],
+      "email": "amara.diallo@example.com",
+      "first_appearance": "thread-launch-schedule.pdf#4",
+      "name": "Amara Diallo",
+      "role": "Cc"
+    },
+    "scanned_page": {
+      "content_exists_only_as_image": true,
+      "document_date": "20 NOVEMBER 2026",
+      "file": "scan-launch-readiness-note.pdf",
+      "lines": [
+        "MARIGOLD CONSULTING",
+        "",
+        "LAUNCH READINESS NOTE",
+        "20 NOVEMBER 2026",
+        "",
+        "THE PORTER PILOT CAN START",
+        "ON 23 NOVEMBER ONCE THE",
+        "BATTERY INSPECTION IS",
+        "SIGNED OFF. PACK 27 STAYS",
+        "QUARANTINED.",
+        "",
+        "SAM WHITFIELD"
+      ],
+      "no_text_layer": true,
+      "note": "Not an email: it has a document date but no sent date, sender address or recipients. Its words exist only as pixels in an image, so only OCR can recover them.",
+      "readable_by": "OCR only"
+    },
+    "two_address_person": {
+      "appearances": {
+        "+1 555 010 0182": [
+          "email-08-pilot-new-date.pdf#1"
+        ],
+        "priya.nandakumar@example.com": [
+          "thread-launch-schedule.pdf#1",
+          "thread-launch-schedule.pdf#2",
+          "thread-launch-schedule.pdf#3",
+          "thread-launch-schedule.pdf#4",
+          "email-01-fieldstone-redlines.pdf#1",
+          "email-02-re-redlines.pdf#1",
+          "email-07-battery-inspection-plan.pdf#1",
+          "email-08-pilot-new-date.pdf#1",
+          "email-11-launch-review-final-notes.pdf#1",
+          "email-12-battery-test-results.pdf#1",
+          "email-13-status-call-agenda-a.pdf#1",
+          "email-13-status-call-agenda-b.pdf#1"
+        ],
+        "priya.nandakumar@example.net": [
+          "email-03-launch-review-draft.pdf#1",
+          "email-04-launch-budget-overage.pdf#1"
+        ]
+      },
+      "identifiers": [
+        {
+          "type": "email",
+          "value": "priya.nandakumar@example.com"
+        },
+        {
+          "type": "email",
+          "value": "priya.nandakumar@example.net"
+        },
+        {
+          "type": "phone",
+          "value": "+1 555 010 0182"
+        }
+      ],
+      "name": "Priya Nandakumar"
+    }
+  },
+  "searches": [
+    {
+      "expected_best_result": {
+        "email_id": "email-07-battery-inspection-plan.pdf#1",
+        "file": "email-07-battery-inspection-plan.pdf",
+        "page": 1
+      },
+      "id": 1,
+      "kind": "keyword-friendly",
+      "query": "battery pack inspection",
+      "reason": "The subject and body are the Monday battery pack inspection plan; the query terms appear verbatim in the subject."
+    },
+    {
+      "expected_best_result": {
+        "email_id": "email-12-battery-test-results.pdf#1",
+        "file": "email-12-battery-test-results.pdf",
+        "page": 1
+      },
+      "id": 2,
+      "kind": "keyword-friendly",
+      "query": "pack 27 charge cycle",
+      "reason": "Reports that pack 27 failed the charge cycle and is quarantined."
+    },
+    {
+      "expected_best_result": {
+        "email_id": "email-04-launch-budget-overage.pdf#1",
+        "file": "email-04-launch-budget-overage.pdf",
+        "page": 1
+      },
+      "id": 3,
+      "kind": "keyword-friendly",
+      "query": "battery overage",
+      "reason": "Finance flags the battery line over budget because of the expedited truck."
+    },
+    {
+      "expected_best_result": {
+        "email_id": "email-01-fieldstone-redlines.pdf#1",
+        "file": "email-01-fieldstone-redlines.pdf",
+        "page": 1
+      },
+      "id": 4,
+      "kind": "keyword-friendly",
+      "query": "late-delivery remedy",
+      "reason": "Counsel flags the weak late-delivery remedy in clause 7."
+    },
+    {
+      "expected_best_result": {
+        "email_id": "email-09-retainer-invoice.pdf#1",
+        "file": "email-09-retainer-invoice.pdf",
+        "page": 1
+      },
+      "id": 5,
+      "kind": "keyword-friendly",
+      "query": "November retainer invoice",
+      "reason": "Counsel sends the November retainer invoice and its total."
+    },
+    {
+      "expected_best_result": {
+        "email_id": "email-05-battery-shipment-confirmation.pdf#1",
+        "file": "email-05-battery-shipment-confirmation.pdf",
+        "page": 1
+      },
+      "id": 6,
+      "kind": "keyword-friendly",
+      "query": "forty battery packs",
+      "reason": "The supplier confirms the truck with the forty battery packs arrives today."
+    },
+    {
+      "expected_best_result": {
+        "email_id": "email-02-re-redlines.pdf#1",
+        "file": "email-02-re-redlines.pdf",
+        "page": 1
+      },
+      "id": 7,
+      "kind": "keyword-friendly",
+      "query": "clause 12 inspection rights",
+      "reason": "Priya asks counsel to check clause 12 on inspection rights."
+    },
+    {
+      "expected_best_result": {
+        "email_id": "email-12-battery-test-results.pdf#1",
+        "file": "email-12-battery-test-results.pdf",
+        "page": 1
+      },
+      "id": 8,
+      "kind": "meaning-only",
+      "query": "Did all of the batteries pass inspection?",
+      "reason": "No - thirty-nine of forty passed and pack 27 failed. This is a reworded question; the answer is the test results email."
+    },
+    {
+      "expected_best_result": {
+        "email_id": "email-08-pilot-new-date.pdf#1",
+        "file": "email-08-pilot-new-date.pdf",
+        "page": 1
+      },
+      "id": 9,
+      "kind": "meaning-only",
+      "query": "When will the real test begin?",
+      "reason": "The pilot (the real test) is set for Monday 23 November in the new-date email."
+    },
+    {
+      "expected_best_result": null,
+      "id": 10,
+      "kind": "no-match",
+      "query": "What was the weather forecast for launch day?",
+      "reason": "Nothing in the corpus mentions weather or a forecast; the honest answer is that nothing was found."
+    }
+  ]
+}
