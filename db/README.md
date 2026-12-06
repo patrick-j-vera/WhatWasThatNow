@@ -14,7 +14,7 @@ migrations later.
 | `0001_create_source_file.sql` | `source_file` |
 | `0002_create_page.sql` | `page`, index `idx_page_source_file_id`, unique `(source_file_id, page_number)` |
 | `0003_create_communication.sql` | `communication`, indexes `idx_communication_sent_at`, `idx_communication_reply_to_id` |
-| `0004_create_identifier.sql` | `identifier`, unique index `idx_identifier_type_value_unique` over `(type, lower(trim(value)))` |
+| `0004_create_identifier.sql` | `identifier`, partial unique index `idx_identifier_type_value_unique` |
 | `0005_create_appearance.sql` | `appearance`, index `idx_appearance_source_file_id` |
 | `0006_create_participant.sql` | `participant`, index `idx_participant_identifier_id` |
 | `0007_create_passage.sql` | `passage`, indexes `idx_passage_page_id`, `idx_passage_communication_id` |
