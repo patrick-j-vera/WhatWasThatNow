@@ -83,13 +83,53 @@ def _pdf_content_streams(data: bytes):
 
 def _text_pdf_strings(data: bytes):
     """Return the ``( ... )`` strings rendered in a text PDF's pages."""
-    strings = []
-    for stream in _pdf_content_streams(data):
-        strings.extend(
+    return [line for page in _text_pdf_pages(data) for line in page]
+
+
+def _text_pdf_pages(data: bytes):
+    """Return each page's rendered ``( ... )`` strings, in page order."""
+    return [
+        [
             match.decode("latin-1")
             for match in re.findall(rb"\(([^()]*)\)", stream)
-        )
-    return strings
+        ]
+        for stream in _pdf_content_streams(data)
+    ]
+
+
+def _quoted_text(lines):
+    """Join quoted physical lines after removing their markers."""
+    return " ".join(
+        line[2:] if line.startswith("> ") else ""
+        for line in lines
+        if line == ">" or line.startswith("> ")
+    )
+
+
+def _decode_image_mask(body: bytes):
+    """Decode an ImageMask through its declared Decode array.
+
+    Returns ``(width, height, painted)`` where ``painted`` holds the
+    coordinates of samples that paint the current colour. A decoded value of
+    0 paints; 1 is transparent, per the PDF stencil-mask rule.
+    """
+    width = int(re.search(rb"/Width (\d+)", body).group(1))
+    height = int(re.search(rb"/Height (\d+)", body).group(1))
+    decode_match = re.search(rb"/Decode \[([^\]]*)\]", body)
+    if decode_match is None:
+        decode = [0.0, 1.0]
+    else:
+        decode = [float(value) for value in decode_match.group(1).split()]
+    stream = re.search(rb"stream\n(.*?)\nendstream", body, re.DOTALL).group(1)
+
+    row_bytes = (width + 7) // 8
+    painted = set()
+    for y in range(height):
+        for x in range(width):
+            sample = (stream[y * row_bytes + x // 8] >> (7 - (x % 8))) & 1
+            if decode[sample] == 0:
+                painted.add((x, y))
+    return width, height, painted
 
 
 def _email_for(filename: str):
@@ -160,6 +200,24 @@ class SampleDataTest(unittest.TestCase):
 
     # --- the four-email thread -------------------------------------------
 
+    def assert_quoted_block_marked(self, lines):
+        """Assert every physical line from the first quote marker onward is marked."""
+        start = next(
+            (
+                index
+                for index, line in enumerate(lines)
+                if line == ">" or line.startswith("> ")
+            ),
+            None,
+        )
+        self.assertIsNotNone(start, "no quoted block found")
+        for line in lines[start:]:
+            with self.subTest(line=line):
+                self.assertTrue(
+                    line == ">" or line.startswith("> "),
+                    f"quoted line lost its marker: {line!r}",
+                )
+
     def test_thread_pdf_contains_four_distinct_emails_and_quotes(self):
         self.assertEqual(len(generate_sample.THREAD_EMAILS), 4)
         records = {
@@ -169,6 +227,8 @@ class SampleDataTest(unittest.TestCase):
         self.assertEqual(len(records), 4)
 
         thread_bytes = self.read_sample("thread-launch-schedule.pdf")
+        pages = _text_pdf_pages(thread_bytes)
+        self.assertEqual(len(pages), 4)
         joined = " ".join(_text_pdf_strings(thread_bytes))
 
         # Four email records in the PDF (one From: header per record).
@@ -176,13 +236,34 @@ class SampleDataTest(unittest.TestCase):
         for email in generate_sample.THREAD_EMAILS:
             self.assertIn(email.subject, joined)
 
-        # Each later email carries a quoted copy of every earlier body line.
-        for earlier, later in zip(
-            generate_sample.THREAD_EMAILS, generate_sample.THREAD_EMAILS[1:]
+        # Each later email carries the previous email's body as quoted text,
+        # with the quote marker preserved on every wrapped physical line.
+        for index in range(1, len(generate_sample.THREAD_EMAILS)):
+            page = pages[index]
+            self.assert_quoted_block_marked(page)
+            quoted_text = _quoted_text(page)
+            for body_line in generate_sample.THREAD_EMAILS[index - 1].body:
+                with self.subTest(quoted=body_line):
+                    self.assertIn(" ".join(body_line.split()), quoted_text)
+
+    def test_quoted_blocks_mark_every_physical_line(self):
+        for name in (
+            "thread-launch-schedule.pdf",
+            generate_sample.ALTERED_PDF_A,
+            generate_sample.ALTERED_PDF_B,
         ):
-            for line in earlier.body:
-                with self.subTest(quoted=line):
-                    self.assertIn("> " + line, joined)
+            with self.subTest(file=name):
+                pages = _text_pdf_pages(self.read_sample(name))
+                quoted_pages = [
+                    page
+                    for page in pages
+                    if any(
+                        line == ">" or line.startswith("> ") for line in page
+                    )
+                ]
+                self.assertTrue(quoted_pages, f"{name} has no quoted block")
+                for page in quoted_pages:
+                    self.assert_quoted_block_marked(page)
 
     # --- genuine duplicate ------------------------------------------------
 
@@ -213,8 +294,12 @@ class SampleDataTest(unittest.TestCase):
         b = self.read_sample(generate_sample.ALTERED_PDF_B)
         self.assertNotEqual(a, b)
 
-        a_text = " ".join(_text_pdf_strings(a))
-        b_text = " ".join(_text_pdf_strings(b))
+        a_lines = _text_pdf_strings(a)
+        b_lines = _text_pdf_strings(b)
+        a_text = " ".join(a_lines)
+        b_text = " ".join(b_lines)
+        a_quoted = _quoted_text(a_lines)
+        b_quoted = _quoted_text(b_lines)
 
         # The author's own words and headers are identical in both copies.
         for line in email_a.body:
@@ -222,12 +307,12 @@ class SampleDataTest(unittest.TestCase):
             self.assertIn(line, b_text)
 
         # The difference lives only in the quoted shipment wording.
-        self.assertIn("reach your dock today by 14:00", a_text)
-        self.assertIn("fifteen minutes out", a_text)
-        self.assertIn("reach your dock on Monday by 14:00", b_text)
-        self.assertIn("an hour out", b_text)
-        self.assertNotIn("reach your dock today by 14:00", b_text)
-        self.assertNotIn("reach your dock on Monday by 14:00", a_text)
+        self.assertIn("reach your dock today by 14:00", a_quoted)
+        self.assertIn("fifteen minutes out", a_quoted)
+        self.assertIn("reach your dock on Monday by 14:00", b_quoted)
+        self.assertIn("an hour out", b_quoted)
+        self.assertNotIn("reach your dock today by 14:00", b_quoted)
+        self.assertNotIn("reach your dock on Monday by 14:00", a_quoted)
 
     # --- scanned page -----------------------------------------------------
 
@@ -251,6 +336,33 @@ class SampleDataTest(unittest.TestCase):
         for operator in (b"BT", b"ET", b"Tf", b"Tj", b"TJ", b"'"):
             self.assertNotIn(operator, content)
         self.assertNotIn(b"(", content)
+
+    def test_scanned_page_mask_paints_text_on_unpainted_paper(self):
+        data = self.read_sample(generate_sample.SCAN_PDF)
+        image = next(
+            body
+            for body in _pdf_object_bodies(data).values()
+            if b"/Subtype /Image" in body
+        )
+        width, height, painted = _decode_image_mask(image)
+        total = width * height
+
+        # Glyphs paint the current colour; the paper itself stays unpainted,
+        # so the page is mostly background rather than a black page with
+        # knocked-out lettering.
+        self.assertGreater(len(painted), 0, "scanned page renders no glyphs")
+        self.assertLess(
+            len(painted),
+            total // 10,
+            "most of the scanned page is painted instead of background",
+        )
+        self.assertGreater(total - len(painted), total * 9 // 10)
+
+        # The painted pixels cover a text block, not a stray speck.
+        xs = {x for x, _ in painted}
+        ys = {y for _, y in painted}
+        self.assertGreater(max(xs) - min(xs), width // 4)
+        self.assertGreater(max(ys) - min(ys), height // 4)
 
     # --- determinism and isolation ----------------------------------------
 

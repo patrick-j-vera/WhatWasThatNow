@@ -9,7 +9,7 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
 endobj
 4 0 obj
-<< /Length 913 >>
+<< /Length 915 >>
 stream
 BT /F1 10 Tf 50 740 Td (From: Tomas Okonkwo <tomas.okonkwo@example.com>) Tj ET
 BT /F1 10 Tf 50 726 Td (To: Amara Diallo <amara.diallo@example.com>) Tj ET
@@ -22,7 +22,7 @@ BT /F1 12 Tf 50 638 Td () Tj ET
 BT /F1 12 Tf 50 622 Td (> On Mon, 16 Nov 2026 11:03:00 -0500, Diego Santos wrote:) Tj ET
 BT /F1 12 Tf 50 606 Td (>) Tj ET
 BT /F1 12 Tf 50 590 Td (> Confirmed: the truck with the forty battery packs will reach your dock) Tj ET
-BT /F1 12 Tf 50 574 Td (on Monday by 14:00.) Tj ET
+BT /F1 12 Tf 50 574 Td (> on Monday by 14:00.) Tj ET
 BT /F1 12 Tf 50 558 Td (> The driver will call your receiving line when he is an hour out.) Tj ET
 
 endstream
@@ -37,9 +37,9 @@ xref
 0000000058 00000 n 
 0000000115 00000 n 
 0000000185 00000 n 
-0000001149 00000 n 
+0000001151 00000 n 
 trailer
 << /Size 6 /Root 1 0 R >>
 startxref
-1275
+1277
 %%EOF

@@ -28,7 +28,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
 endobj
 6 0 obj
-<< /Length 1276 >>
+<< /Length 1278 >>
 stream
 BT /F1 10 Tf 50 740 Td (From: Mara Chen-Fernandez <mara.chen-fernandez@example.com>) Tj ET
 BT /F1 10 Tf 50 726 Td (To: Priya Nandakumar <priya.nandakumar@example.com>) Tj ET
@@ -45,7 +45,7 @@ BT /F1 12 Tf 50 576 Td (> On Thu, 12 Nov 2026 09:14:00 -0500, Priya Nandakumar w
 BT /F1 12 Tf 50 560 Td (>) Tj ET
 BT /F1 12 Tf 50 544 Td (> Before tomorrow's launch review I need the current battery status.) Tj ET
 BT /F1 12 Tf 50 528 Td (> Has the Fieldstone pack passed inspection, and are all forty units on) Tj ET
-BT /F1 12 Tf 50 512 Td (site?) Tj ET
+BT /F1 12 Tf 50 512 Td (> site?) Tj ET
 BT /F1 12 Tf 50 496 Td (> If anything is still in transit, tell me the revised date today.) Tj ET
 
 endstream
@@ -54,7 +54,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>
 endobj
 8 0 obj
-<< /Length 1226 >>
+<< /Length 1228 >>
 stream
 BT /F1 10 Tf 50 740 Td (From: Tomas Okonkwo <tomas.okonkwo@example.com>) Tj ET
 BT /F1 10 Tf 50 726 Td (To: Priya Nandakumar <priya.nandakumar@example.com>, Mara Chen-Fernandez) Tj ET
@@ -70,7 +70,7 @@ BT /F1 12 Tf 50 592 Td (> On Thu, 12 Nov 2026 10:02:00 -0500, Mara Chen-Fernande
 BT /F1 12 Tf 50 576 Td (>) Tj ET
 BT /F1 12 Tf 50 560 Td (> Bench validation passed this morning on the first twelve packs.) Tj ET
 BT /F1 12 Tf 50 544 Td (> The shipment from Fieldstone has not reached the dock, so the) Tj ET
-BT /F1 12 Tf 50 528 Td (remaining packs are not on site.) Tj ET
+BT /F1 12 Tf 50 528 Td (> remaining packs are not on site.) Tj ET
 BT /F1 12 Tf 50 512 Td (> I cannot clear the full battery set until the truck arrives.) Tj ET
 
 endstream
@@ -111,13 +111,13 @@ xref
 0000000204 00000 n 
 0000001016 00000 n 
 0000001142 00000 n 
-0000002470 00000 n 
-0000002596 00000 n 
-0000003874 00000 n 
-0000004000 00000 n 
-0000005173 00000 n 
+0000002472 00000 n 
+0000002598 00000 n 
+0000003878 00000 n 
+0000004004 00000 n 
+0000005177 00000 n 
 trailer
 << /Size 12 /Root 1 0 R >>
 startxref
-5301
+5305
 %%EOF

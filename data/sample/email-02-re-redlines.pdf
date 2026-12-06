@@ -9,7 +9,7 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
 endobj
 4 0 obj
-<< /Length 1003 >>
+<< /Length 1005 >>
 stream
 BT /F1 10 Tf 50 740 Td (From: Priya Nandakumar <priya.nandakumar@example.com>) Tj ET
 BT /F1 10 Tf 50 726 Td (To: Lena Ruiz <lena.ruiz@example.com>) Tj ET
@@ -23,7 +23,7 @@ BT /F1 12 Tf 50 622 Td (> On Wed, 11 Nov 2026 16:05:00 -0500, Lena Ruiz wrote:) 
 BT /F1 12 Tf 50 606 Td (>) Tj ET
 BT /F1 12 Tf 50 590 Td (> Attached are my redlines on the Fieldstone supply agreement.) Tj ET
 BT /F1 12 Tf 50 574 Td (> I flagged the late-delivery remedy in clause 7; it is too weak for a) Tj ET
-BT /F1 12 Tf 50 558 Td (launch-critical part.) Tj ET
+BT /F1 12 Tf 50 558 Td (> launch-critical part.) Tj ET
 BT /F1 12 Tf 50 542 Td (> Please review before we send it back.) Tj ET
 
 endstream
@@ -38,9 +38,9 @@ xref
 0000000058 00000 n 
 0000000115 00000 n 
 0000000185 00000 n 
-0000001240 00000 n 
+0000001242 00000 n 
 trailer
 << /Size 6 /Root 1 0 R >>
 startxref
-1366
+1368
 %%EOF

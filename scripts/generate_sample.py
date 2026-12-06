@@ -648,6 +648,18 @@ def _wrap(text: str, width: int) -> List[str]:
     return lines
 
 
+def _quoted_page_lines(quoted: Sequence[str]) -> List[str]:
+    """Wrap quoted text before restoring the marker on every physical line."""
+    physical: List[str] = []
+    for line in quoted:
+        bare = line[2:] if line.startswith("> ") else line
+        if bare in ("", ">"):
+            physical.append(">")
+            continue
+        physical.extend("> " + part for part in _wrap(bare, 70))
+    return physical
+
+
 def _email_page_lines(email: Email) -> List[Tuple[int, str]]:
     lines: List[Tuple[int, str]] = [
         (10, "From: " + email.from_address),
@@ -662,7 +674,7 @@ def _email_page_lines(email: Email) -> List[Tuple[int, str]]:
         lines.append((12, line))
     if email.quoted:
         lines.append((12, ""))
-        for line in email.quoted:
+        for line in _quoted_page_lines(email.quoted):
             lines.append((12, line))
     return lines
 
@@ -730,7 +742,7 @@ def _scan_pdf(image_data: bytes, width: int, height: int) -> bytes:
         2: b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
         3: (
             f"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} "
-            f"/ImageMask true /BitsPerComponent 1 /Decode [0 1] "
+            f"/ImageMask true /BitsPerComponent 1 /Decode [1 0] "
             f"/Length {len(image_data)} >>\nstream\n"
         ).encode("ascii")
         + image_data
