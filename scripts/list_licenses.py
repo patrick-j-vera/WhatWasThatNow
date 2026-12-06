@@ -160,9 +160,24 @@ def _split_requirement(requirement: str):
     """Split ``name<specifier>`` into ``(name, specifier)`` or return None.
 
     Extras such as ``pandas[excel]>=1.0`` keep only the package name and the
-    version specifier, so the license listing stays about packages.
+    version specifier, so the license listing stays about packages. Direct
+    references (URLs, local paths) are not registry packages: an ``#egg=``
+    fragment or a PEP 508 ``name @ url`` supplies a name, while a bare URL or
+    path is skipped rather than reported under a fabricated name.
     """
     requirement = requirement.strip()
+    if not requirement:
+        return None
+    egg = re.search(r"[#&]egg=([A-Za-z0-9_.-]+)", requirement)
+    if egg:
+        return egg.group(1), ""
+    if "://" in requirement or re.search(r"\s@\s", requirement):
+        named = re.match(r"^([A-Za-z0-9_.-]+)\s*@\s*\S+$", requirement)
+        if named:
+            return named.group(1), ""
+        return None
+    if requirement.startswith((".", "/", "~", "file:")):
+        return None
     match = re.match(r"^([A-Za-z0-9_.-]+)(.*)$", requirement)
     if not match:
         return None
@@ -176,7 +191,7 @@ def _split_requirement(requirement: str):
 
 
 def parse_requirements_text(
-    text: str, base_dir=None, _seen=None
+    text: str, base_dir=None, _seen=None, errors=None
 ) -> List[Tuple[str, str]]:
     """Parse one ``requirements*.txt`` document into (name, specifier) pairs.
 
@@ -185,6 +200,8 @@ def parse_requirements_text(
     skipped. Local ``-r``/``-c`` includes are resolved relative to the
     including file, with cycle protection. Environment markers after ``;`` are
     dropped because they do not change the package name or version constraint.
+    An unreadable include is appended to ``errors`` when one is supplied so the
+    caller can fail instead of silently omitting those dependencies.
     """
     results: List[Tuple[str, str]] = []
     seen = _seen if _seen is not None else set()
@@ -204,10 +221,12 @@ def parse_requirements_text(
                     continue
                 seen.add(key)
                 included = resolved.read_text(encoding="utf-8")
-            except OSError:
+            except OSError as exc:
+                if errors is not None:
+                    errors.append(f"{include_path}: {exc}")
                 continue
             results.extend(
-                parse_requirements_text(included, resolved.parent, seen)
+                parse_requirements_text(included, resolved.parent, seen, errors)
             )
             continue
         if requirement.startswith("-"):
@@ -268,6 +287,50 @@ def _read_array(lines: List[str], index: int, value: str) -> Tuple[List[str], in
         last += 1
         buffer += "\n" + _strip_toml_comment(lines[last])
     return _extract_toml_strings(buffer), last + 1
+
+
+def _inline_table_closed(text: str) -> bool:
+    """True when ``text`` contains a complete TOML inline table."""
+    depth = 0
+    in_string = False
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if in_string:
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                in_string = False
+            index += 1
+            continue
+        if char in ('"', "'"):
+            in_string = True
+            quote = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        index += 1
+    return depth <= 0
+
+
+def _read_inline_table(
+    lines: List[str], index: int, value: str
+) -> Tuple[str, int]:
+    """Read a multi-line TOML inline table starting at ``lines[index]``.
+
+    Returns the table's text and the index of the next line to process.
+    """
+    buffer = value.strip()
+    if not buffer.startswith("{"):
+        return buffer, index + 1
+    last = index
+    while not _inline_table_closed(buffer) and last + 1 < len(lines):
+        last += 1
+        buffer += "\n" + _strip_toml_comment(lines[last])
+    return buffer, last + 1
 
 
 def _poetry_spec(value: str) -> str:
@@ -348,9 +411,11 @@ def parse_pyproject_text(text: str) -> List[Tuple[str, str]]:
         if current in ("tool.poetry.dependencies", "tool.poetry.dev-dependencies") or (
             current and _POETRY_GROUP_TABLE.match(current)
         ):
-            if key != "python":
-                results.append((key, _poetry_spec(value)))
-            index += 1
+            if key == "python":
+                index += 1
+                continue
+            value, index = _read_inline_table(lines, index, value)
+            results.append((key, _poetry_spec(value)))
             continue
 
         index += 1
@@ -635,7 +700,7 @@ def collect_dependencies(root) -> ManifestReport:
                 parsed = parse_pyproject_text(text)
             else:
                 parsed = parse_requirements_text(
-                    text, path.parent, {str(path.resolve())}
+                    text, path.parent, {str(path.resolve())}, errors
                 )
         except Exception as exc:  # noqa: BLE001 - keep listing other manifests
             errors.append(f"{relative}: {exc}")

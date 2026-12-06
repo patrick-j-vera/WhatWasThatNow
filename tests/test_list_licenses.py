@@ -14,7 +14,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -66,6 +66,7 @@ class ListLicensesTest(FixtureMixin, unittest.TestCase):
         self.assertEqual(rendered.count("(no dependency manifests found)"), 2)
 
     def test_python_requirements_manifest(self):
+        self.write("other-requirements.txt", "")
         self.write(
             "requirements.txt",
             "\n".join(
@@ -182,6 +183,71 @@ class ListLicensesTest(FixtureMixin, unittest.TestCase):
                 ("requests", "==2.31.0", "requirements.txt"),
             ],
         )
+
+    def test_requirements_missing_include_is_reported(self):
+        self.write(
+            "requirements.txt",
+            "-r missing/base.txt\nflask==3.0.0\n",
+        )
+
+        report = self.collect()
+
+        self.assertEqual(len(report.errors), 1)
+        self.assertIn("missing/base.txt", report.errors[0])
+        self.assertEqual(
+            [(dep.name, dep.version) for dep in report.python_deps],
+            [("flask", "==3.0.0")],
+        )
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            exit_code = list_licenses.main(["--root", str(self.root)])
+        self.assertEqual(exit_code, 1)
+
+    def test_requirements_direct_references_do_not_fabricate_names(self):
+        self.write(
+            "requirements.txt",
+            "\n".join(
+                [
+                    "git+https://example.com/x.git#egg=demo",
+                    "./localpkg",
+                    "/opt/localpkg",
+                    "https://example.com/archive.tar.gz",
+                    "named @ https://example.com/named.whl",
+                    "flask==3.0.0",
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        self.assertEqual(
+            sorted(dep.name for dep in report.python_deps),
+            ["demo", "flask", "named"],
+        )
+
+    def test_pyproject_multiline_poetry_inline_table(self):
+        self.write(
+            "pyproject.toml",
+            "\n".join(
+                [
+                    "[tool.poetry.dependencies]",
+                    "python = \"^3.10\"",
+                    "foo = {",
+                    '  version = "^1.0",',
+                    "  optional = true",
+                    "}",
+                    'bar = "1.0"',
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.collect()
+
+        self.assertEqual(report.errors, [])
+        by_name = {dep.name: dep.version for dep in report.python_deps}
+        self.assertEqual(by_name, {"foo": "^1.0", "bar": "1.0"})
 
     def test_package_json(self):
         self.write(
