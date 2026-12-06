@@ -1495,7 +1495,7 @@ def _render_answer_key_md() -> str:
         lines.append(f"- Why: {search['reason']}")
         lines.append("")
 
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 def write_answer_key(target_dir: Path) -> List[str]:
