@@ -1,0 +1,23 @@
+# The owner's uploaded originals. Nothing under cleared/ is ever committed.
+cleared/
+
+# Secrets and local configuration.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python build and cache output.
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Node output.
+node_modules/
+dist/
+.next/
+
+# Editor and OS noise.
+.DS_Store
