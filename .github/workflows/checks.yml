@@ -1,0 +1,49 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python3 -m pip install -r requirements-dev.txt
+      - name: Run Python tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q
+
+  licenses:
+    name: licenses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements-dev.txt
+      - name: List dependency licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/list_licenses.py | tee licenses.txt
+          {
+            echo '## Dependency licenses'
+            echo '```text'
+            cat licenses.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
