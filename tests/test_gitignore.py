@@ -23,6 +23,12 @@ IGNORED_PATHS = [
     ".env.local",
     "private.pem",
     "id_rsa.key",
+    ".dev.vars",
+    ".dev.vars.local",
+    # Local worker runtime and database state.
+    ".wrangler/state/v3/d1/miniflare-D1DatabaseObject/db.sqlite",
+    "local.sqlite",
+    "db/records.db",
     # Python build and cache output.
     "ingest/__pycache__/module.cpython-312.pyc",
     "ingest/module.pyc",
@@ -42,6 +48,20 @@ NOT_IGNORED_PATHS = [
     "data/sample/invented-email.pdf",
     ".env.example",
 ]
+
+
+def parse_verbose_match(output):
+    """Split one ``git check-ignore -v`` line into its four fields.
+
+    The format is ``<source>:<linenum>:<pattern>\t<pathname>``. The source is
+    separated from the line number and pattern by the first colon and the
+    pathname by the only tab, so pattern text cannot leak into the pathname
+    field or vice versa.
+    """
+    line = output.rstrip("\n")
+    match, _, pathname = line.partition("\t")
+    source, lineno, pattern = match.split(":", 2)
+    return source, lineno, pattern, pathname
 
 
 def git_check_ignore(path, verbose=False):
@@ -84,8 +104,10 @@ class GitIgnoreTest(unittest.TestCase):
     def test_cleared_placeholder_is_ignored_by_the_cleared_rule(self):
         code, out, err = git_check_ignore("cleared/.gitkeep", verbose=True)
         self.assertEqual(code, 0, err.strip())
-        # The winning pattern is the cleared/ directory rule, not a broader one.
-        self.assertIn("cleared/", out)
+        source, line, pattern, pathname = parse_verbose_match(out)
+        self.assertEqual(source, ".gitignore")
+        self.assertEqual(pattern, "cleared/")
+        self.assertEqual(pathname, "cleared/.gitkeep")
 
     def test_paths_that_must_not_be_ignored(self):
         for path in NOT_IGNORED_PATHS:

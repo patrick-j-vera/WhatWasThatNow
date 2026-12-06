@@ -7,6 +7,13 @@ cleared/
 !.env.example
 *.pem
 *.key
+.dev.vars
+.dev.vars.*
+
+# Local worker runtime and database state (may hold imported cleared-folder text).
+.wrangler/
+*.sqlite
+*.db
 
 # Python build and cache output.
 __pycache__/
