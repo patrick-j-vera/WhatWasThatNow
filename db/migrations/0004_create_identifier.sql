@@ -3,7 +3,12 @@
 -- number, alias, or speaker label. Participants point here rather than at
 -- people, so a wrong merge is easy to undo. value is NOT NULL: an unknown
 -- sender or recipient is the absence of a participant row, never a synthetic
--- identifier whose value is a placeholder (RULE-3).
+-- identifier whose value is a placeholder (RULE-3). Email addresses and phone
+-- numbers are durable identities, so (type, value) is unique for those types: a
+-- re-import must reuse the existing identifier instead of splitting one
+-- identity's history across two rows. Alias and speaker label values may
+-- legitimately repeat (many transcripts have a "Speaker 1"), so the unique
+-- index is partial.
 
 CREATE TABLE identifier (
   id INTEGER PRIMARY KEY,
@@ -15,3 +20,7 @@ CREATE TABLE identifier (
     CONSTRAINT identifier_is_shared_check
     CHECK (is_shared IN (0, 1))
 );
+
+CREATE UNIQUE INDEX idx_identifier_type_value_unique
+  ON identifier(type, value)
+  WHERE type IN ('email', 'phone');

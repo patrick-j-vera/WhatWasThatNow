@@ -1,10 +1,14 @@
 -- 0003_create_communication.sql
 -- One row per message or meeting (email, call, minutes, letter).
 -- sent_at, document_date and any event date in a passage stay separate (RULE-4).
--- kind is always known; the date/time columns are nullable because a value may
--- be unknown (RULE-3). reply_to_id is RESTRICT so a communication that is
--- replied to cannot be deleted out from under its replies. See db/README.md
--- for the unknown convention and the sent_at_precision vocabulary.
+-- kind is always known. An unknown date is NULL, never the literal string
+-- 'unknown': an unknown sent_at is NULL with sent_at_precision = 'unknown',
+-- while a known sent_at always carries a precision other than 'unknown'. The
+-- communication_sent_at_unknown_check constraint enforces that pairing, so a
+-- real timestamp can never be confused with an unknown date. An unknown
+-- time_zone is NULL. reply_to_id is RESTRICT so a communication that is replied
+-- to cannot be deleted out from under its replies. See db/README.md for the
+-- unknown convention and the sent_at_precision vocabulary.
 
 CREATE TABLE communication (
   id INTEGER PRIMARY KEY,
@@ -21,7 +25,15 @@ CREATE TABLE communication (
       ('second', 'minute', 'hour', 'day', 'month', 'year', 'unknown')),
   time_zone TEXT,
   document_date TEXT,
-  bates_number TEXT
+  bates_number TEXT,
+  CONSTRAINT communication_sent_at_unknown_check
+  CHECK (
+    (sent_at IS NULL AND sent_at_precision IS 'unknown')
+    OR (sent_at IS NOT NULL
+        AND sent_at <> 'unknown'
+        AND sent_at_precision IS NOT NULL
+        AND sent_at_precision <> 'unknown')
+  )
 );
 
 CREATE INDEX idx_communication_sent_at ON communication(sent_at);

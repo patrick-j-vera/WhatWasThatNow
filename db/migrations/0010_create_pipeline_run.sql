@@ -1,11 +1,13 @@
 -- 0010_create_pipeline_run.sql
 -- One row per processing step applied to a source_file. status is always one
 -- of the four values below; error is NULL on success and set only when the
--- step failed. Deleting a source_file cascades to its run history.
+-- step failed. The run log outlives the file it processed: source_file_id is
+-- nullable and ON DELETE SET NULL, so removing a source_file keeps its history
+-- instead of erasing it.
 
 CREATE TABLE pipeline_run (
   id INTEGER PRIMARY KEY,
-  source_file_id INTEGER NOT NULL REFERENCES source_file(id) ON DELETE CASCADE,
+  source_file_id INTEGER REFERENCES source_file(id) ON DELETE SET NULL,
   step TEXT NOT NULL,
   version TEXT NOT NULL,
   status TEXT NOT NULL

@@ -46,13 +46,44 @@ EXPECTED_COLUMNS = {
     "pipeline_run": ["id", "source_file_id", "step", "version", "status", "error"],
 }
 
-# Enumerated columns whose CHECK must reject values outside the documented set.
-CHECK_CASES = [
-    ("communication", "kind", "postcard"),
-    ("participant", "role", "bystander"),
-    ("identifier", "type", "username"),
-    ("pipeline_run", "status", "exploded"),
-    ("communication", "sent_at_precision", "fortnight"),
+# Enumerated columns: the statement, the outside-set parameters that must be
+# rejected, and the in-set parameters that must be accepted.
+ENUM_CASES = [
+    (
+        "communication.kind",
+        "INSERT INTO communication (kind, sent_at_precision)"
+        " VALUES (?, 'unknown')",
+        ("postcard",),
+        ("call",),
+    ),
+    (
+        "communication.sent_at_precision",
+        "INSERT INTO communication (kind, sent_at, sent_at_precision)"
+        " VALUES ('email', '2026-11-12T09:14:00-05:00', ?)",
+        ("fortnight",),
+        ("month",),
+    ),
+    (
+        "participant.role",
+        "INSERT INTO participant (communication_id, identifier_id, role)"
+        " SELECT (SELECT MIN(id) FROM communication),"
+        " (SELECT MIN(id) FROM identifier), ?",
+        ("bystander",),
+        ("attendee",),
+    ),
+    (
+        "identifier.type",
+        "INSERT INTO identifier (type, value, is_shared) VALUES (?, ?, 0)",
+        ("username", "x@example.com"),
+        ("speaker label", "Alice"),
+    ),
+    (
+        "pipeline_run.status",
+        "INSERT INTO pipeline_run (source_file_id, step, version, status)"
+        " SELECT (SELECT MIN(id) FROM source_file), 'step', 'v1', ?",
+        ("exploded",),
+        ("succeeded",),
+    ),
 ]
 
 
@@ -162,18 +193,29 @@ class SchemaTest(MigrationsTest):
                 f"unexpected columns for {table}",
             )
 
-    def test_passage_fts_is_a_fts5_virtual_table(self):
-        row = self.connection.execute(
-            "SELECT sql FROM sqlite_master WHERE type = 'table'"
-            " AND name = 'passage_fts'"
-        ).fetchone()
-        self.assertIsNotNone(row, "passage_fts virtual table is missing")
-        self.assertIn("fts5", row[0])
-
-    def test_foreign_keys_report_enabled(self):
-        self.assertEqual(
-            self.connection.execute("PRAGMA foreign_keys").fetchone()[0], 1
+    def test_passage_fts_supports_match_queries(self):
+        source_file_id = self.insert_source_file()
+        page_id = self.insert_page(source_file_id)
+        communication_id = self.insert_communication()
+        passage_id = self.insert_passage(
+            communication_id, page_id, "the battery pack inspection"
         )
+        matched = {
+            row[0]
+            for row in self.connection.execute(
+                "SELECT rowid FROM passage_fts WHERE passage_fts MATCH ?",
+                ("battery",),
+            )
+        }
+        self.assertEqual(matched, {passage_id})
+
+    def test_foreign_key_violation_is_rejected(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.connection.execute(
+                "INSERT INTO page (source_file_id, page_number, text)"
+                " VALUES (?, 1, 'page text')",
+                (999,),
+            )
 
     def test_foreign_keys_are_declared_on_children(self):
         expected = {
@@ -238,76 +280,115 @@ class ConstraintTest(MigrationsTest):
         with self.assertRaises(sqlite3.IntegrityError):
             self.insert_source_file(sha256="b" * 64)
 
+    def test_unique_identifier_rejects_a_duplicate_address_or_number(self):
+        self.insert_identifier("email", "someone@example.com")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.insert_identifier("email", "someone@example.com")
+
+        self.insert_identifier("phone", "+15551234567")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.insert_identifier("phone", "+15551234567")
+
+    def test_repeated_speaker_labels_are_allowed(self):
+        first = self.insert_identifier("speaker label", "Speaker 1")
+        second = self.insert_identifier("speaker label", "Speaker 1")
+        self.assertNotEqual(first, second)
+
     def test_each_enumerated_check_rejects_a_value_outside_its_set(self):
+        self.insert_source_file()
+        self.insert_communication()
+        self.insert_identifier()
+
+        for label, statement, bad_params, good_params in ENUM_CASES:
+            with self.subTest(label):
+                with self.assertRaises(sqlite3.IntegrityError, msg=label):
+                    self.connection.execute(statement, bad_params)
+                self.connection.execute(statement, good_params)
+
+
+class DeletionTest(MigrationsTest):
+    def setUp(self):
+        super().setUp()
+        apply_migrations(self.connection)
+
+    def count(self, table):
+        return self.connection.execute(
+            f"SELECT COUNT(*) FROM {table}"
+        ).fetchone()[0]
+
+    def add_appearance(self, communication_id, source_file_id):
+        self.connection.execute(
+            "INSERT INTO appearance (communication_id, source_file_id,"
+            " start_page, start_offset, end_page, end_offset, position)"
+            " VALUES (?, ?, 1, 0, 1, 10, 0)",
+            (communication_id, source_file_id),
+        )
+
+    def add_participant(self, communication_id, identifier_id):
+        self.connection.execute(
+            "INSERT INTO participant (communication_id, identifier_id, role)"
+            " VALUES (?, ?, 'sender')",
+            (communication_id, identifier_id),
+        )
+
+    def test_deleting_a_source_file_cascades_derived_rows_and_keeps_the_run_log(self):
         source_file_id = self.insert_source_file()
         page_id = self.insert_page(source_file_id)
         communication_id = self.insert_communication()
         identifier_id = self.insert_identifier()
+        self.add_appearance(communication_id, source_file_id)
+        self.add_participant(communication_id, identifier_id)
+        passage_id = self.insert_passage(
+            communication_id, page_id, "the battery pack inspection"
+        )
+        self.connection.execute(
+            "INSERT INTO pipeline_run (source_file_id, step, version, status)"
+            " VALUES (?, 'ocr', 'v1', 'succeeded')",
+            (source_file_id,),
+        )
 
-        # Values outside the documented sets must each be rejected.
-        for table, column, bad_value in CHECK_CASES:
-            if table == "communication":
-                statement = (
-                    f"INSERT INTO communication (kind, {column}) VALUES (?, ?)"
-                    if column == "sent_at_precision"
-                    else f"INSERT INTO communication ({column}) VALUES (?)"
-                )
-                params = (("email", bad_value) if column == "sent_at_precision"
-                          else (bad_value,))
-            elif table == "participant":
-                statement = (
-                    "INSERT INTO participant (communication_id, identifier_id, role)"
-                    " VALUES (?, ?, ?)"
-                )
-                params = (communication_id, identifier_id, bad_value)
-            elif table == "identifier":
-                statement = "INSERT INTO identifier (type, value, is_shared) VALUES (?, ?, 0)"
-                params = (bad_value, "x@example.com")
-            elif table == "pipeline_run":
-                statement = (
-                    "INSERT INTO pipeline_run"
-                    " (source_file_id, step, version, status) VALUES (?, 'step', 'v1', ?)"
-                )
-                params = (source_file_id, bad_value)
-            else:  # pragma: no cover - CHECK_CASES is closed above
-                continue
-            with self.assertRaises(sqlite3.IntegrityError, msg=f"{table}.{column}"):
-                self.connection.execute(statement, params)
+        self.connection.execute(
+            "DELETE FROM source_file WHERE id = ?", (source_file_id,)
+        )
 
-        # The values are still accepted when they belong to the documented set.
-        for table, column, good_value in [
-            ("communication", "kind", "call"),
-            ("participant", "role", "attendee"),
-            ("identifier", "type", "speaker label"),
-            ("pipeline_run", "status", "succeeded"),
-            ("communication", "sent_at_precision", "month"),
-        ]:
-            if table == "communication":
-                statement = (
-                    f"INSERT INTO communication (kind, {column}) VALUES (?, ?)"
-                    if column == "sent_at_precision"
-                    else f"INSERT INTO communication ({column}) VALUES (?)"
-                )
-                params = (("email", good_value) if column == "sent_at_precision"
-                          else (good_value,))
-            elif table == "participant":
-                statement = (
-                    "INSERT INTO participant (communication_id, identifier_id, role)"
-                    " VALUES (?, ?, ?)"
-                )
-                params = (communication_id, identifier_id, good_value)
-            elif table == "identifier":
-                statement = "INSERT INTO identifier (type, value, is_shared) VALUES (?, ?, 0)"
-                params = (good_value, "y@example.com")
-            elif table == "pipeline_run":
-                statement = (
-                    "INSERT INTO pipeline_run"
-                    " (source_file_id, step, version, status) VALUES (?, 'step', 'v1', ?)"
-                )
-                params = (source_file_id, good_value)
-            else:  # pragma: no cover
-                continue
-            self.connection.execute(statement, params)
+        self.assertEqual(self.count("page"), 0)
+        self.assertEqual(self.count("appearance"), 0)
+        self.assertEqual(self.count("passage"), 0)
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT source_file_id, status FROM pipeline_run"
+            ).fetchall(),
+            [(None, "succeeded")],
+        )
+        self.assertEqual(self.count("communication"), 1)
+        self.assertEqual(self.count("participant"), 1)
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT rowid FROM passage_fts WHERE passage_fts MATCH ?",
+                ("battery",),
+            ).fetchall(),
+            [],
+        )
+        self.assertIsNotNone(passage_id)
+
+    def test_deleting_a_communication_cascades_its_derived_rows(self):
+        source_file_id = self.insert_source_file()
+        page_id = self.insert_page(source_file_id)
+        communication_id = self.insert_communication()
+        identifier_id = self.insert_identifier()
+        self.add_appearance(communication_id, source_file_id)
+        self.add_participant(communication_id, identifier_id)
+        self.insert_passage(communication_id, page_id, "the battery pack inspection")
+
+        self.connection.execute(
+            "DELETE FROM communication WHERE id = ?", (communication_id,)
+        )
+
+        self.assertEqual(self.count("appearance"), 0)
+        self.assertEqual(self.count("participant"), 0)
+        self.assertEqual(self.count("passage"), 0)
+        self.assertEqual(self.count("page"), 1)
+        self.assertEqual(self.count("identifier"), 1)
 
 
 class UnknownConventionTest(MigrationsTest):
@@ -315,26 +396,41 @@ class UnknownConventionTest(MigrationsTest):
         super().setUp()
         apply_migrations(self.connection)
 
-    def test_an_unknown_sent_date_is_distinguishable_from_a_real_one(self):
+    def test_an_unknown_sent_date_is_null_and_distinguishable_from_a_real_one(self):
         real_id = self.insert_communication(
             sent_at="2026-11-12T09:14:00-05:00", sent_at_precision="second"
         )
         unknown_id = self.insert_communication(
-            sent_at="unknown", sent_at_precision="unknown"
+            sent_at=None, sent_at_precision="unknown"
         )
 
         rows = self.connection.execute(
             "SELECT id, sent_at, sent_at_precision FROM communication"
-            " WHERE sent_at = 'unknown'"
+            " WHERE sent_at IS NULL"
         ).fetchall()
-        self.assertEqual(rows, [(unknown_id, "unknown", "unknown")])
+        self.assertEqual(rows, [(unknown_id, None, "unknown")])
 
         real = self.connection.execute(
             "SELECT sent_at, sent_at_precision FROM communication WHERE id = ?",
             (real_id,),
         ).fetchone()
         self.assertEqual(real, ("2026-11-12T09:14:00-05:00", "second"))
-        self.assertNotEqual(real[0], "unknown")
+
+    def test_inconsistent_sent_at_and_precision_pairs_are_rejected(self):
+        cases = [
+            (None, "second"),
+            (None, None),
+            ("2026-11-12T09:14:00-05:00", "unknown"),
+            ("2026-11-12T09:14:00-05:00", None),
+            ("unknown", "second"),
+            ("unknown", "unknown"),
+        ]
+        for sent_at, precision in cases:
+            with self.subTest(sent_at=sent_at, precision=precision):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.insert_communication(
+                        sent_at=sent_at, sent_at_precision=precision
+                    )
 
 
 if __name__ == "__main__":

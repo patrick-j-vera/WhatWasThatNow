@@ -14,13 +14,17 @@ migrations later.
 | `0001_create_source_file.sql` | `source_file` |
 | `0002_create_page.sql` | `page` |
 | `0003_create_communication.sql` | `communication`, index `idx_communication_sent_at` |
-| `0004_create_identifier.sql` | `identifier` |
+| `0004_create_identifier.sql` | `identifier`, unique index `idx_identifier_type_value_unique` |
 | `0005_create_appearance.sql` | `appearance`, indexes `idx_appearance_source_file_id`, `idx_appearance_communication_id` |
 | `0006_create_participant.sql` | `participant`, indexes `idx_participant_identifier_id`, `idx_participant_communication_id` |
 | `0007_create_passage.sql` | `passage`, indexes `idx_passage_page_id`, `idx_passage_communication_id` |
 | `0008_create_passage_fts.sql` | `passage_fts` (FTS5 virtual table) and its three sync triggers |
 | `0009_create_correction.sql` | `correction` |
 | `0010_create_pipeline_run.sql` | `pipeline_run`, index `idx_pipeline_run_source_file_id` |
+
+`identifier` also has a partial unique index over `(type, value)` for `email`
+and `phone` only, so an address or number is stored once while `alias` and
+`speaker label` values may repeat across documents.
 
 `appearance` and `participant` are join tables, so they have composite primary
 keys instead of a surrogate `id`: `appearance` is keyed by
@@ -42,25 +46,28 @@ Each is enforced by a `CHECK` constraint.
 ## Unknown convention (RULE-3)
 
 Never guess a missing date, time zone, sender or recipient; store it as
-unknown. A missing value is represented explicitly, never as an empty string
-`''` or a zero `0`. This is the same vocabulary the sample answer key uses:
+unknown. SQL `NULL` is the only representation of an unknown value, never an
+empty string `''`, a zero `0`, or the literal string `'unknown'`. The sample
+answer key writes `"unknown"` for `bcc`, `sent_date`, `sender` and
+`recipients`; an importer maps those to `NULL`.
 
-- The literal string `unknown` (lowercase) is how a text value that was looked
-  for and not found is recorded, exactly as the answer key writes `"unknown"`
-  for `bcc`, `sent_date`, `sender` and `recipients`. For example an unknown
-  sent date is stored as `sent_at = 'unknown'` with
-  `sent_at_precision = 'unknown'`, which is distinguishable from a real
-  timestamp such as `sent_at = '2026-11-12T09:14:00-05:00'` with
-  `sent_at_precision = 'second'`.
+- `NULL` means both "looked for and not found" and "not applicable"; the
+  schema does not invent a second marker. `ocr_confidence` is `NULL` on a page
+  that was never OCR'd, `error` is `NULL` on a successful step, `reply_to_id`
+  is `NULL` when a communication is not a reply, and an unknown `time_zone`,
+  `document_date`, `subject` or `bates_number` is `NULL`.
+- An unknown sent date is the pair `sent_at = NULL` with
+  `sent_at_precision = 'unknown'`. A known sent date is a non-NULL `sent_at`
+  with a precision other than `unknown`, such as
+  `sent_at = '2026-11-12T09:14:00-05:00'` with `sent_at_precision = 'second'`.
+  A `CHECK` (`communication_sent_at_unknown_check`) rejects every other
+  combination, including the literal string `'unknown'` in `sent_at`.
 - `sent_at_precision` says how precisely a timestamp is known: `second` is an
   exact timestamp (the answer key's `sent_date_precision: "second"`), `day`
   and `month` say only that unit is known, and `unknown` says no date is known.
-- SQL `NULL` is reserved for "not applicable", not for "looked for and not
-  found": `ocr_confidence` is `NULL` on a page that was never OCR'd, `error`
-  is `NULL` on a successful step, and `reply_to_id` is `NULL` when a
-  communication is not a reply. An unknown sender or recipient is recorded as
-  the absence of a `participant` row (there is no identifier to point at),
-  never as a synthetic identifier with a placeholder value.
+- An unknown sender or recipient is recorded as the absence of a `participant`
+  row (there is no identifier to point at), never as a synthetic identifier
+  with a placeholder value.
 
 ## Foreign keys and deletion
 
@@ -69,11 +76,13 @@ a child row:
 
 - `ON DELETE CASCADE` for rows owned by their parent: `page` ← `source_file`,
   `appearance` ← `communication`/`source_file`, `participant` ←
-  `communication`, `passage` ← `communication`, `pipeline_run` ←
-  `source_file`.
+  `communication`, `passage` ← `communication`/`page`.
+- `ON DELETE SET NULL` for a log that outlives what it describes:
+  `pipeline_run.source_file_id` becomes `NULL`, so deleting a `source_file`
+  removes its pages (and the passages cited on them) while keeping its
+  run history.
 - `ON DELETE RESTRICT` for rows that reference a durable parent: a
-  `communication` that is replied to, an `identifier` in use, and a `page`
-  cited by a `passage`.
+  `communication` that is replied to, and an `identifier` in use.
 
 ## Full-text index
 
