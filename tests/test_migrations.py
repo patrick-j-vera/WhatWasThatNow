@@ -291,7 +291,8 @@ class ConstraintTest(MigrationsTest):
 
     def test_identifier_addresses_ignore_case_and_surrounding_whitespace(self):
         self.insert_identifier("email", "someone@example.com")
-        for value in ("Someone@Example.com", " someone@example.com "):
+        for value in ("Someone@Example.com", " someone@example.com ",
+                       "\tsomeone@example.com"):
             with self.subTest(value=value):
                 with self.assertRaises(sqlite3.IntegrityError):
                     self.insert_identifier("email", value)
@@ -386,6 +387,39 @@ class DeletionTest(MigrationsTest):
         )
         self.assertIsNotNone(passage_id)
 
+    def test_deleting_a_replied_to_communication_is_rejected(self):
+        parent_id = self.insert_communication()
+        reply_id = self.insert_communication()
+        self.connection.execute(
+            "UPDATE communication SET reply_to_id = ? WHERE id = ?",
+            (parent_id, reply_id),
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.connection.execute(
+                "DELETE FROM communication WHERE id = ?", (parent_id,)
+            )
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT id FROM communication WHERE id = ?", (parent_id,)
+            ).fetchone(),
+            (parent_id,),
+        )
+
+    def test_deleting_an_identifier_in_use_is_rejected(self):
+        communication_id = self.insert_communication()
+        identifier_id = self.insert_identifier()
+        self.add_participant(communication_id, identifier_id)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.connection.execute(
+                "DELETE FROM identifier WHERE id = ?", (identifier_id,)
+            )
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT id FROM identifier WHERE id = ?", (identifier_id,)
+            ).fetchone(),
+            (identifier_id,),
+        )
+
     def test_deleting_a_communication_cascades_its_derived_rows(self):
         source_file_id = self.insert_source_file()
         page_id = self.insert_page(source_file_id)
@@ -442,6 +476,8 @@ class UnknownConventionTest(MigrationsTest):
             ("", "second"),
             ("   ", "day"),
             ("\t", "second"),
+            ("unknown ", "second"),
+            ("UNKNOWN", "second"),
         ]
         for sent_at, precision in cases:
             with self.subTest(sent_at=sent_at, precision=precision):

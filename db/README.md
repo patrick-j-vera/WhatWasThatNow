@@ -12,7 +12,7 @@ migrations later.
 | File | Creates |
 |------|---------|
 | `0001_create_source_file.sql` | `source_file` |
-| `0002_create_page.sql` | `page`, index `idx_page_source_file_id`, unique `(source_file_id, page_number)` |
+| `0002_create_page.sql` | `page`, unique `(source_file_id, page_number)` |
 | `0003_create_communication.sql` | `communication`, indexes `idx_communication_sent_at`, `idx_communication_reply_to_id` |
 | `0004_create_identifier.sql` | `identifier`, partial unique index `idx_identifier_type_value_unique` |
 | `0005_create_appearance.sql` | `appearance`, index `idx_appearance_source_file_id` |
@@ -22,17 +22,21 @@ migrations later.
 | `0009_create_correction.sql` | `correction` |
 | `0010_create_pipeline_run.sql` | `pipeline_run`, index `idx_pipeline_run_source_file_id` |
 
-`identifier` also has a partial unique index over `(type, lower(trim(value)))`
-for `email` and `phone` only, so an address or number is stored once (compared
-case-insensitively and ignoring surrounding whitespace) while `alias` and
-`speaker label` values may repeat across documents. Importers should still
-store address and phone values trimmed and lower-case.
+`identifier` also has a partial unique index over
+`(type, lower(trim(value, ' ' || char(9) || char(10) || char(13))))` for
+`email` and `phone` only, so an address or number is stored once (compared
+case-insensitively and ignoring surrounding space, tab, LF and CR) while
+`alias` and `speaker label` values may repeat across documents. Importers
+should still store address and phone values trimmed and lower-case.
 
 `appearance` and `participant` are join tables, so they have composite primary
 keys instead of a surrogate `id`: `appearance` is keyed by
 `(communication_id, source_file_id)`, and `participant` by
 `(communication_id, identifier_id, role)`. Their leading `communication_id`
 column is served by the primary-key index, so no separate index on it exists.
+Likewise `page.source_file_id` is served by the leading column of the
+`UNIQUE (source_file_id, page_number)` index, so no separate index on it
+exists.
 
 ## Enumerated values
 
@@ -64,8 +68,9 @@ answer key writes `"unknown"` for `bcc`, `sent_date`, `sender` and
   with a precision other than `unknown`, such as
   `sent_at = '2026-11-12T09:14:00-05:00'` with `sent_at_precision = 'second'`.
   A `CHECK` (`communication_sent_at_unknown_check`) rejects every other
-  combination, including the literal string `'unknown'` and an empty or
-  whitespace-only `sent_at`.
+  combination, including the literal string `'unknown'` (in any case or with
+  surrounding space, tab, LF or CR) and an empty or whitespace-only
+  `sent_at`.
 - `sent_at_precision` says how precisely a timestamp is known: `second` is an
   exact timestamp (the answer key's `sent_date_precision: "second"`), `day`
   and `month` say only that unit is known, and `unknown` says no date is known.

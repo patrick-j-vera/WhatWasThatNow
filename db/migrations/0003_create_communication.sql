@@ -32,8 +32,8 @@ CREATE TABLE communication (
   CHECK (
     (sent_at IS NULL AND sent_at_precision IS 'unknown')
     OR (sent_at IS NOT NULL
-        AND sent_at <> 'unknown'
-        AND trim(sent_at, ' ' || char(9) || char(10) || char(13)) <> ''
+        AND lower(trim(sent_at, ' ' || char(9) || char(10) || char(13)))
+            NOT IN ('', 'unknown')
         AND sent_at_precision IS NOT NULL
         AND sent_at_precision <> 'unknown')
   )

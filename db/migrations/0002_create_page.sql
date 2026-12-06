@@ -14,5 +14,5 @@ CREATE TABLE page (
   ocr_confidence REAL,
   UNIQUE (source_file_id, page_number)
 );
-
-CREATE INDEX idx_page_source_file_id ON page(source_file_id);
+-- No separate index on source_file_id: the UNIQUE constraint above already
+-- backs a lookup by its leading column, so a dedicated index would be redundant.
