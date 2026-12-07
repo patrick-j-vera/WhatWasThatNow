@@ -31,6 +31,7 @@ import os
 import re
 import sqlite3
 import sys
+import urllib.parse
 from collections import namedtuple
 from pathlib import Path
 
@@ -138,6 +139,7 @@ def load_config(path):
         raise ConfigError("missing config field: r2_bucket_name")
     if (
         len(r2_bucket_name) < 3
+        or len(r2_bucket_name) > 63
         or re.fullmatch(r"[a-z0-9][a-z0-9.-]*", r2_bucket_name) is None
     ):
         raise ConfigError(
@@ -273,13 +275,16 @@ class MigrationRunner:
     """Apply numbered SQL migrations once, recording each applied version.
 
     ``execute`` is a callable that runs one SQL statement against the target
-    database and returns its rows as a list of dicts. The runner is not
+    database and returns its rows as a list of dicts. ``batch`` runs a list of
+    statements as one atomic transaction; when it is omitted the runner falls
+    back to one ``execute`` call per statement. The runner is not
     Cloudflare-specific, so it can be exercised directly in tests.
     """
 
-    def __init__(self, migrations_dir, execute):
+    def __init__(self, migrations_dir, execute, batch=None):
         self.migrations_dir = migrations_dir
         self.execute = execute
+        self.batch = batch
 
     def migration_files(self):
         return sorted(self.migrations_dir.glob("*.sql"), key=lambda p: p.name)
@@ -292,8 +297,8 @@ class MigrationRunner:
         rows = self.execute("SELECT version FROM schema_migrations")
         return {row["version"] for row in rows}
 
-    def record(self, version):
-        self.execute(
+    def _record_statement(self, version):
+        return (
             "INSERT INTO schema_migrations (version) VALUES ("
             + _sql_literal(version)
             + ")"
@@ -307,11 +312,15 @@ class MigrationRunner:
             version = path.name
             if version in applied:
                 continue
-            for statement in split_sql_statements(
+            statements = split_sql_statements(
                 path.read_text(encoding="utf-8")
-            ):
-                self.execute(statement)
-            self.record(version)
+            )
+            statements.append(self._record_statement(version))
+            if self.batch is not None:
+                self.batch(statements)
+            else:
+                for statement in statements:
+                    self.execute(statement)
             applied.add(version)
             applied_this_pass.append(path)
         return applied_this_pass
@@ -379,6 +388,7 @@ def _apply_migrations(config, database_id, client, lines):
     runner = MigrationRunner(
         config.migrations_dir,
         lambda sql: client.query_d1(database_id, sql),
+        lambda statements: client.batch_d1(database_id, statements),
     )
     applied_this_pass = runner.apply()
     for path in applied_this_pass:
@@ -476,7 +486,9 @@ class DemoTransport:
         self._next_uuid = len(self.databases) + 1
 
     def request(self, method, url, headers, body):
-        path = url.split("/client/v4", 1)[-1]
+        parsed = urllib.parse.urlsplit(url)
+        path = parsed.path.split("/client/v4", 1)[-1]
+        query = urllib.parse.parse_qs(parsed.query)
         self.requests.append((method, path, body))
 
         if "/d1/database/" in path and path.endswith("/query"):
@@ -485,12 +497,14 @@ class DemoTransport:
             )
         if path.endswith("/d1/database"):
             if method == "GET":
-                return self._fail_or("list_d1_databases") or self._list_d1()
+                return self._fail_or("list_d1_databases") or self._list_d1(
+                    query
+                )
             if method == "POST":
                 return self._fail_or("create_database") or self._create_d1(body)
         if path.endswith("/r2/buckets"):
             if method == "GET":
-                return self._fail_or("list_r2_buckets") or self._list_r2()
+                return self._fail_or("list_r2_buckets") or self._list_r2(query)
             if method == "POST":
                 return self._fail_or("create_bucket") or self._create_bucket(
                     body
@@ -506,10 +520,12 @@ class DemoTransport:
         status, text = failure
         return status, text
 
-    def _ok(self, result):
-        return 200, json.dumps(
-            {"success": True, "errors": [], "messages": [], "result": result}
-        )
+    def _ok(self, result, result_info=None):
+        data = {"success": True, "errors": [], "messages": [],
+                "result": result}
+        if result_info is not None:
+            data["result_info"] = result_info
+        return 200, json.dumps(data)
 
     def _error(self, code, message):
         return 400, json.dumps(
@@ -521,12 +537,23 @@ class DemoTransport:
             }
         )
 
-    def _list_d1(self):
+    def _list_d1(self, query):
+        page = int((query.get("page") or ["1"])[0])
+        per_page = int((query.get("per_page") or ["100"])[0])
+        databases = [
+            {"uuid": uuid, "name": name, "created_at": "2026-01-01T00:00:00Z"}
+            for name, uuid in self.databases.items()
+        ]
+        start = (page - 1) * per_page
+        page_databases = databases[start:start + per_page]
         return self._ok(
-            [
-                {"uuid": uuid, "name": name, "created_at": "2026-01-01T00:00:00Z"}
-                for name, uuid in self.databases.items()
-            ]
+            page_databases,
+            {
+                "page": page,
+                "per_page": per_page,
+                "count": len(page_databases),
+                "total_count": len(databases),
+            },
         )
 
     def _create_d1(self, body):
@@ -558,21 +585,50 @@ class DemoTransport:
 
     def _handle_query(self, path, body):
         database_id = path.rstrip("/").split("/")[-2]
-        sql = (json.loads(body or "{}") or {}).get("sql", "")
+        payload = json.loads(body or "{}") or {}
         connection = self._connection(database_id)
+        if "batch" in payload:
+            statements = [
+                entry.get("sql", "") for entry in payload.get("batch") or []
+            ]
+            try:
+                connection.execute("BEGIN")
+                results = [self._run_statement(connection, sql)
+                           for sql in statements]
+                connection.execute("COMMIT")
+            except sqlite3.Error as exc:
+                try:
+                    connection.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                return self._error(7500, str(exc))
+            return self._ok(results)
         try:
-            cursor = connection.execute(sql)
+            rows = self._run_statement(connection, payload.get("sql", ""))
         except sqlite3.Error as exc:
             return self._error(7500, str(exc))
-        if cursor.description is None:
-            rows = []
-        else:
-            columns = [column[0] for column in cursor.description]
-            rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
         return self._ok([{"results": rows, "success": True, "meta": {}}])
 
-    def _list_r2(self):
-        return self._ok({"buckets": [{"name": name} for name in sorted(self.buckets)]})
+    @staticmethod
+    def _run_statement(connection, sql):
+        cursor = connection.execute(sql)
+        if cursor.description is None:
+            return []
+        columns = [column[0] for column in cursor.description]
+        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+    def _list_r2(self, query):
+        per_page = int((query.get("per_page") or ["100"])[0])
+        cursor = (query.get("cursor") or ["0"])[0]
+        start = int(cursor or "0")
+        names = sorted(self.buckets)
+        page_names = names[start:start + per_page]
+        end = start + len(page_names)
+        next_cursor = str(end) if end < len(names) else None
+        return self._ok(
+            {"buckets": [{"name": name} for name in page_names]},
+            {"per_page": per_page, "cursor": next_cursor},
+        )
 
     def _create_bucket(self, body):
         name = (json.loads(body or "{}") or {}).get("name")
@@ -634,8 +690,11 @@ def main(argv=None, transport=None, environ=None, stdout=None, stderr=None):
     secrets = []
     try:
         config = load_config(args.config)
-        token = resolve_token(config, env)
-        secrets = [token]
+        if args.fake_transport:
+            token = ""
+        else:
+            token = resolve_token(config, env)
+            secrets = [token]
         client_transport = DemoTransport() if args.fake_transport else transport
         client = build_client(config, token, transport=client_transport)
         for line in run(config, client, dry_run=args.dry_run):

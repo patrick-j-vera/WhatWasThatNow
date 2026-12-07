@@ -69,12 +69,31 @@ def run_setup(argv, transport=None, environ=None, token=TOKEN):
 
 
 def query_bodies(transport):
-    """Return the SQL string of every D1 query request, in order."""
-    return [
-        json.loads(body or "{}").get("sql", "")
-        for method, path, body in transport.requests
-        if method == "POST" and path.endswith("/query")
-    ]
+    """Return every SQL statement sent to D1, in order."""
+    statements = []
+    for method, path, body in transport.requests:
+        if method != "POST" or not path.endswith("/query"):
+            continue
+        payload = json.loads(body or "{}") or {}
+        if "batch" in payload:
+            statements.extend(
+                entry.get("sql", "") for entry in payload.get("batch") or []
+            )
+        else:
+            statements.append(payload.get("sql", ""))
+    return statements
+
+
+def batch_sizes(transport):
+    """Return the statement count of every D1 batch request, in order."""
+    sizes = []
+    for method, path, body in transport.requests:
+        if method != "POST" or not path.endswith("/query"):
+            continue
+        payload = json.loads(body or "{}") or {}
+        if "batch" in payload:
+            sizes.append(len(payload.get("batch") or []))
+    return sizes
 
 
 def requests_to(transport, method, suffix):
@@ -206,14 +225,26 @@ class SetupRunTest(unittest.TestCase):
         self.assertEqual(transport.databases, {})
         self.assertEqual(transport.buckets, set())
 
-    def test_fake_transport_flag_runs_offline(self):
+    def test_fake_transport_flag_runs_offline_without_a_token(self):
         config = str(self.config_path())
         code, out, err = run_setup(
             ["--config", config, "--dry-run", "--fake-transport"],
             transport=None,
+            environ={},
         )
         self.assertEqual(code, 0, err)
         self.assertIn("would create D1 database 'whatwasthatnow-db'", out)
+        self.assertIn("would create R2 bucket 'whatwasthatnow-files'", out)
+
+    def test_fake_transport_applies_without_a_token(self):
+        config = str(self.config_path())
+        code, out, err = run_setup(
+            ["--config", config, "--fake-transport"],
+            transport=None,
+            environ={},
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("setup complete", out)
 
 
 class FailureTest(unittest.TestCase):
@@ -326,6 +357,60 @@ class ConfigValidationTest(unittest.TestCase):
             setup.load_config(path)
         self.assertIn("malformed migrations_dir", str(ctx.exception))
 
+    def test_bucket_name_length_boundaries(self):
+        for name in ("abc", "a" * 63):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    setup.load_config(self.config_path(r2_bucket_name=name))
+                    .r2_bucket_name,
+                    name,
+                )
+        for name in ("ab", "a" * 64):
+            with self.subTest(name=name):
+                with self.assertRaises(setup.ConfigError) as ctx:
+                    setup.load_config(self.config_path(r2_bucket_name=name))
+                self.assertIn("3-63 characters", str(ctx.exception))
+
+
+class PaginationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+
+    def config_path(self, **overrides):
+        return write_config(self.tmpdir.name, **overrides)
+
+    def test_database_listing_follows_every_page(self):
+        databases = {
+            f"unrelated-db-{index:03d}": f"d1-{index:04d}"
+            for index in range(120)
+        }
+        databases[DATABASE_NAME] = "d1-target"
+        transport = setup.DemoTransport(
+            databases=databases, buckets={BUCKET_NAME}
+        )
+        code, out, err = run_setup(
+            ["--config", str(self.config_path())], transport
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("D1 database 'whatwasthatnow-db' already exists", out)
+        self.assertEqual(len(requests_to(transport, "GET", "/d1/database")), 2)
+        self.assertEqual(len(requests_to(transport, "POST", "/d1/database")), 0)
+
+    def test_bucket_listing_follows_every_page(self):
+        buckets = {f"unrelated-bucket-{index:03d}" for index in range(120)}
+        buckets.add(BUCKET_NAME)
+        transport = setup.DemoTransport(
+            databases={DATABASE_NAME: "d1-target"}, buckets=buckets
+        )
+        code, out, err = run_setup(
+            ["--config", str(self.config_path())], transport
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("R2 bucket 'whatwasthatnow-files' already exists", out)
+        self.assertEqual(len(requests_to(transport, "GET", "/r2/buckets")), 2)
+        self.assertEqual(len(requests_to(transport, "POST", "/r2/buckets")), 0)
+
 
 class SecretSafetyTest(unittest.TestCase):
     def setUp(self):
@@ -365,23 +450,82 @@ class SecretSafetyTest(unittest.TestCase):
 
 
 class MigrationRunnerTest(unittest.TestCase):
-    def test_files_apply_in_numeric_order(self):
-        log = []
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
 
-        def execute(sql):
-            log.append(sql)
-            return []
+    def client_for(self, transport, migrations_dir=MIGRATIONS_DIR):
+        config = setup.Config(
+            account_id=VALID_ACCOUNT_ID,
+            database_name=DATABASE_NAME,
+            r2_bucket_name=BUCKET_NAME,
+            migrations_dir=migrations_dir,
+            api_token_env="CLOUDFLARE_API_TOKEN",
+        )
+        return setup.build_client(config, TOKEN, transport=transport)
 
-        runner = setup.MigrationRunner(MIGRATIONS_DIR, execute)
-        applied = runner.apply()
+    def runner_for(self, client, migrations_dir=MIGRATIONS_DIR):
+        return setup.MigrationRunner(
+            migrations_dir,
+            lambda sql: client.query_d1("d1-9000", sql),
+            lambda statements: client.batch_d1("d1-9000", statements),
+        )
+
+    def test_files_apply_in_numeric_order_and_are_recorded(self):
+        transport = setup.DemoTransport(databases={DATABASE_NAME: "d1-9000"})
+        client = self.client_for(transport)
+        applied = self.runner_for(client).apply()
         expected = [path.name for path in sorted(MIGRATIONS_DIR.glob("*.sql"))]
         self.assertEqual([path.name for path in applied], expected)
-        recorded = [
-            sql.split("('", 1)[1].rsplit("')", 1)[0]
-            for sql in log
-            if sql.startswith("INSERT INTO schema_migrations")
+        rows = client.query_d1(
+            "d1-9000", "SELECT version FROM schema_migrations ORDER BY version"
+        )
+        self.assertEqual([row["version"] for row in rows], expected)
+
+    def test_each_migration_is_one_batch_including_its_version_row(self):
+        transport = setup.DemoTransport()
+        client = self.client_for(transport)
+        applied = self.runner_for(client).apply()
+        expected = [path.name for path in sorted(MIGRATIONS_DIR.glob("*.sql"))]
+        self.assertEqual([path.name for path in applied], expected)
+        self.assertEqual(len(batch_sizes(transport)), len(expected))
+        for path, size in zip(applied, batch_sizes(transport)):
+            statements = setup.split_sql_statements(
+                path.read_text(encoding="utf-8")
+            )
+            self.assertEqual(size, len(statements) + 1)
+
+    def test_failed_batch_records_neither_statements_nor_version(self):
+        migrations = Path(self.tmpdir.name) / "migrations"
+        migrations.mkdir()
+        (migrations / "0001_good.sql").write_text(
+            "CREATE TABLE good (id INTEGER);\n", encoding="utf-8"
+        )
+        (migrations / "0002_bad.sql").write_text(
+            "CREATE TABLE should_not_exist (id INTEGER);\n"
+            "INSERT INTO no_such_table (id) VALUES (1);\n",
+            encoding="utf-8",
+        )
+        transport = setup.DemoTransport()
+        client = self.client_for(transport, migrations)
+        with self.assertRaises(setup.cloudflare.CloudflareError):
+            self.runner_for(client, migrations).apply()
+        connection = transport.connection_for("d1-9000")
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        self.assertIn("good", tables)
+        self.assertNotIn("should_not_exist", tables)
+        versions = [
+            row[0]
+            for row in connection.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            )
         ]
-        self.assertEqual(recorded, expected)
+        self.assertEqual(versions, ["0001_good.sql"])
 
     def test_already_recorded_version_is_skipped(self):
         log = []

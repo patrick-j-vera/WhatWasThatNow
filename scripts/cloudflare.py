@@ -68,7 +68,7 @@ class CloudflareClient:
 
     # -- HTTP plumbing ----------------------------------------------------
 
-    def _request(self, method, path, body=None):
+    def _request_full(self, method, path, body=None):
         url = f"{self.base_url}{path}"
         headers = {
             "Authorization": f"Bearer {self.token}",
@@ -81,6 +81,9 @@ class CloudflareClient:
         status, text = self.transport.request(method, url, headers, payload)
         return self._decode(method, path, status, text)
 
+    def _request(self, method, path, body=None):
+        return self._request_full(method, path, body).get("result")
+
     @staticmethod
     def _decode(method, path, status, text):
         try:
@@ -91,7 +94,7 @@ class CloudflareClient:
             raise CloudflareError(
                 CloudflareClient._error_message(method, path, status, data)
             )
-        return data.get("result")
+        return data
 
     @staticmethod
     def _error_message(method, path, status, data):
@@ -114,10 +117,26 @@ class CloudflareClient:
     # -- D1 ----------------------------------------------------------------
 
     def list_d1_databases(self):
-        result = self._request(
-            "GET", f"/accounts/{self.account_id}/d1/database"
-        )
-        return result if isinstance(result, list) else []
+        per_page = 100
+        page = 1
+        databases = []
+        while True:
+            data = self._request_full(
+                "GET",
+                f"/accounts/{self.account_id}/d1/database"
+                f"?page={page}&per_page={per_page}",
+            )
+            result = data.get("result")
+            page_databases = result if isinstance(result, list) else []
+            databases.extend(page_databases)
+            info = data.get("result_info") or {}
+            total = info.get("total_count")
+            if total is not None:
+                if not page_databases or len(databases) >= total:
+                    return databases
+            elif len(page_databases) < per_page:
+                return databases
+            page += 1
 
     def create_d1_database(self, name):
         return self._request(
@@ -126,12 +145,11 @@ class CloudflareClient:
             {"name": name},
         )
 
-    def query_d1(self, database_id, sql):
-        result = self._request(
-            "POST",
-            f"/accounts/{self.account_id}/d1/database/{database_id}/query",
-            {"sql": sql},
-        )
+    def _query_path(self, database_id):
+        return f"/accounts/{self.account_id}/d1/database/{database_id}/query"
+
+    @staticmethod
+    def _rows(result):
         rows = []
         if isinstance(result, list):
             for statement_result in result:
@@ -139,17 +157,55 @@ class CloudflareClient:
                     rows.extend(statement_result.get("results") or [])
         return rows
 
+    def query_d1(self, database_id, sql):
+        result = self._request(
+            "POST", self._query_path(database_id), {"sql": sql}
+        )
+        return self._rows(result)
+
+    def batch_d1(self, database_id, statements):
+        """Run ``statements`` as one atomic D1 batch.
+
+        D1 applies a batch as a single transaction, so either every statement
+        takes effect or none does.
+        """
+        result = self._request(
+            "POST",
+            self._query_path(database_id),
+            {"batch": [{"sql": sql} for sql in statements]},
+        )
+        return self._rows(result)
+
     # -- R2 ----------------------------------------------------------------
 
     def list_r2_buckets(self):
-        result = self._request(
-            "GET", f"/accounts/{self.account_id}/r2/buckets"
-        )
-        if isinstance(result, dict):
-            buckets = result.get("buckets") or []
-            return [bucket.get("name") for bucket in buckets
-                    if isinstance(bucket, dict)]
-        return []
+        per_page = 100
+        cursor = None
+        buckets = []
+        while True:
+            query = f"?per_page={per_page}"
+            if cursor:
+                query += f"&cursor={cursor}"
+            data = self._request_full(
+                "GET", f"/accounts/{self.account_id}/r2/buckets{query}"
+            )
+            result = data.get("result")
+            page_buckets = []
+            if isinstance(result, dict):
+                page_buckets = result.get("buckets") or []
+            elif isinstance(result, list):
+                page_buckets = result
+            buckets.extend(
+                bucket.get("name") for bucket in page_buckets
+                if isinstance(bucket, dict)
+            )
+            info = data.get("result_info") or {}
+            next_cursor = info.get("cursor")
+            if next_cursor is None and isinstance(result, dict):
+                next_cursor = result.get("cursor")
+            if not next_cursor:
+                return buckets
+            cursor = next_cursor
 
     def create_r2_bucket(self, name):
         return self._request(
