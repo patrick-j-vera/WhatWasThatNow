@@ -4,9 +4,10 @@ This module is the single boundary where WhatWasThatNow talks to Cloudflare.
 Everything Cloudflare-specific lives here behind a small transport seam:
 ``CloudflareClient`` takes a transport object whose ``request`` method performs
 one HTTP exchange, so the setup script and its tests can substitute a fake
-transport and never touch the network. A later phase can swap this module for
-another storage backend (for example driving R2 through its S3 interface)
-without changing ``scripts/setup.py``.
+transport and never touch the network. Setup needs only bucket administration,
+which uses the REST API; object uploads in a later phase can use R2's
+S3-compatible interface behind the same seam, or this module can be swapped
+for another storage backend without changing ``scripts/setup.py``.
 
 The API token is used only to build the ``Authorization`` header. It is never
 placed in a URL, never returned, and never interpolated into an error message;
