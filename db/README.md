@@ -126,5 +126,9 @@ the index in step with `passage`.
 2. Keep one logical change per file, forward-only, no `DROP`/recreate.
 3. Add the table to the list above and document any new enumerated values and
    unknown/`NULL` semantics.
-4. Extend `tests/test_migrations.py` if the change affects what the smoke
-   tests assert.
+4. Extend `tests/test_migrations.py` if the change affects the migrated shape
+   (tables, columns, enumerated values) the smoke tests assert.
+5. Add a case to `tests/test_schema_constraints.py` for every new invariant -
+   uniqueness, `CHECK`, cascade, `RESTRICT` or trigger - so the constraint is
+   proven by inserting, updating and deleting, not by reading DDL text. Its
+   `tests/schema_support.py` helper builds a throwaway migrated database.
