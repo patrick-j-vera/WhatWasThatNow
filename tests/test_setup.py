@@ -142,7 +142,7 @@ class SetupRunTest(unittest.TestCase):
         config = str(self.config_path())
         code1, _, _ = run_setup(["--config", config], transport)
         self.assertEqual(code1, 0)
-        after_first = len(transport.requests)
+        after_first = len(query_bodies(transport))
 
         code2, out2, err2 = run_setup(["--config", config], transport)
         self.assertEqual(code2, 0, err2)
@@ -358,18 +358,28 @@ class ConfigValidationTest(unittest.TestCase):
         self.assertIn("malformed migrations_dir", str(ctx.exception))
 
     def test_bucket_name_length_boundaries(self):
-        for name in ("abc", "a" * 63):
+        for name in ("abc", "a" * 63, "a-b", "0a0"):
             with self.subTest(name=name):
                 self.assertEqual(
                     setup.load_config(self.config_path(r2_bucket_name=name))
                     .r2_bucket_name,
                     name,
                 )
-        for name in ("ab", "a" * 64):
+        for name in (
+            "ab",
+            "a" * 64,
+            "a.",
+            ".ab",
+            "a.b",
+            "-ab",
+            "ab-",
+            "a_b",
+            "Abc",
+        ):
             with self.subTest(name=name):
                 with self.assertRaises(setup.ConfigError) as ctx:
                     setup.load_config(self.config_path(r2_bucket_name=name))
-                self.assertIn("3-63 characters", str(ctx.exception))
+                self.assertIn("malformed r2_bucket_name", str(ctx.exception))
 
 
 class PaginationTest(unittest.TestCase):
@@ -526,6 +536,17 @@ class MigrationRunnerTest(unittest.TestCase):
             )
         ]
         self.assertEqual(versions, ["0001_good.sql"])
+
+    def test_batch_query_returns_rows_like_single_query(self):
+        transport = setup.DemoTransport()
+        client = self.client_for(transport)
+        batch_rows = client.batch_d1(
+            "d1-9000", ["CREATE TABLE t (a INTEGER)", "SELECT 1 AS a"]
+        )
+        self.assertEqual(batch_rows, [{"a": 1}])
+        self.assertEqual(
+            batch_rows, client.query_d1("d1-9000", "SELECT 1 AS a")
+        )
 
     def test_already_recorded_version_is_skipped(self):
         log = []

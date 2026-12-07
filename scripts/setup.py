@@ -140,11 +140,14 @@ def load_config(path):
     if (
         len(r2_bucket_name) < 3
         or len(r2_bucket_name) > 63
-        or re.fullmatch(r"[a-z0-9][a-z0-9.-]*", r2_bucket_name) is None
+        or re.fullmatch(
+            r"[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])", r2_bucket_name
+        )
+        is None
     ):
         raise ConfigError(
             "malformed r2_bucket_name: 3-63 characters, lower-case letters, "
-            "digits, '-' or '.'"
+            "digits or '-', not starting or ending with '-'"
         )
 
     migrations_value = raw.get("migrations_dir", "").strip() or str(
@@ -602,7 +605,12 @@ class DemoTransport:
                 except sqlite3.Error:
                     pass
                 return self._error(7500, str(exc))
-            return self._ok(results)
+            return self._ok(
+                [
+                    {"results": rows, "success": True, "meta": {}}
+                    for rows in results
+                ]
+            )
         try:
             rows = self._run_statement(connection, payload.get("sql", ""))
         except sqlite3.Error as exc:
