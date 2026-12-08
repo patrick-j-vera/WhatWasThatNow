@@ -38,9 +38,9 @@ Pick one authentication path.
    The script checks `wrangler whoami` first and tells you to run
    `wrangler login` if you are not authenticated. If `account_id` is left
    blank in the config, it is derived from `wrangler whoami --json`; a
-   configured `account_id` still wins. The first run creates the database and
-   bucket and applies the migrations; the second run reports that everything
-   already exists.
+   configured `account_id` must match one of the accounts `wrangler whoami`
+   reports. The first run creates the database and bucket and applies the
+   migrations; the second run reports that everything already exists.
 
 ### With an API token
 

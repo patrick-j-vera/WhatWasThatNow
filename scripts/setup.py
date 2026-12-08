@@ -95,6 +95,10 @@ def _is_hex_account_id(value):
     )
 
 
+def _is_placeholder_account_id(value):
+    return value == "0" * 32
+
+
 def load_config(path, allow_blank_account_id=False):
     """Parse and validate the setup configuration file.
 
@@ -139,6 +143,12 @@ def load_config(path, allow_blank_account_id=False):
         raise ConfigError(
             "malformed account_id: must be 32 hexadecimal characters "
             "(your Cloudflare account ID)"
+        )
+    elif _is_placeholder_account_id(account_id):
+        raise ConfigError(
+            "account_id is the all-zero placeholder, not a real Cloudflare "
+            "account ID; set your real account ID, or leave it blank when "
+            "using the wrangler transport"
         )
 
     database_name = raw.get("database_name", "").strip()
@@ -646,7 +656,22 @@ class WranglerClient:
                 "wrangler whoami --json reports you are not logged in or "
                 "have no accounts; run 'wrangler login' first, then retry",
             )
+        if _is_placeholder_account_id(self.account_id):
+            raise SetupError(
+                "authenticate",
+                "account_id is the all-zero placeholder, not a real "
+                "Cloudflare account ID; set your real account ID, or leave "
+                "it blank to derive it from 'wrangler whoami --json'",
+            )
         if self.account_id:
+            if self.account_id not in ids:
+                raise SetupError(
+                    "authenticate",
+                    f"configured account_id {self.account_id} is not one of "
+                    "the accounts wrangler is logged in to "
+                    f"({', '.join(ids)}); set account_id to one of those, "
+                    "or leave it blank to use the only account",
+                )
             return
         if len(ids) > 1:
             raise SetupError(

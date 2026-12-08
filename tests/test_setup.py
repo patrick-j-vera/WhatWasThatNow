@@ -23,7 +23,7 @@ _SPEC = importlib.util.spec_from_file_location(
 setup = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(setup)
 
-VALID_ACCOUNT_ID = "0" * 32
+VALID_ACCOUNT_ID = "0123456789abcdef0123456789abcdef"
 DATABASE_NAME = "whatwasthatnow-db"
 BUCKET_NAME = "whatwasthatnow-files"
 TOKEN = "test-token-not-a-real-secret"
@@ -453,6 +453,12 @@ class ConfigValidationTest(unittest.TestCase):
         with self.assertRaises(setup.ConfigError) as ctx:
             setup.load_config(path)
         self.assertIn("missing config field: account_id", str(ctx.exception))
+
+    def test_all_zero_account_id_is_rejected_as_a_placeholder(self):
+        path = self.config_path(account_id="0" * 32)
+        with self.assertRaises(setup.ConfigError) as ctx:
+            setup.load_config(path)
+        self.assertIn("all-zero placeholder", str(ctx.exception))
 
     def test_missing_bucket_name_fails_clearly(self):
         path = self.config_path(r2_bucket_name=None)
@@ -1042,12 +1048,26 @@ class WranglerTransportTest(unittest.TestCase):
         self.assertIn("setup complete", out)
         self.assertIn(["whoami", "--json"], fake.calls)
 
-    def test_configured_account_id_wins_over_whoami(self):
-        fake = FakeWranglerCli(setup.DemoTransport(), account_id="a" * 32)
+    def test_configured_account_id_wins_when_whoami_lists_it(self):
+        fake = FakeWranglerCli(
+            setup.DemoTransport(), account_id=VALID_ACCOUNT_ID
+        )
         client = setup.WranglerClient(VALID_ACCOUNT_ID, runner=fake)
         client.authenticate()
         self.assertEqual(client.account_id, VALID_ACCOUNT_ID)
         self.assertIn(["whoami", "--json"], fake.calls)
+
+    def test_configured_account_id_not_reported_by_whoami_fails(self):
+        logged_in_id = "a" * 32
+        fake = FakeWranglerCli(
+            setup.DemoTransport(), account_id=logged_in_id
+        )
+        client = setup.WranglerClient(VALID_ACCOUNT_ID, runner=fake)
+        with self.assertRaises(setup.SetupError) as ctx:
+            client.authenticate()
+        message = str(ctx.exception)
+        self.assertIn(VALID_ACCOUNT_ID, message)
+        self.assertIn(logged_in_id, message)
 
     def test_multiple_accounts_requires_config_account_id(self):
         fake = FakeWranglerCli(
