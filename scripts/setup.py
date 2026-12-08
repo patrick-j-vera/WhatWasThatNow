@@ -9,10 +9,20 @@ converge on the configured state:
   run is a no-op;
 * an R2 bucket with the configured name, created only if it does not exist.
 
-Credentials are read from the environment variable named by the config, never
-from the config file, so a filled-in config can stay out of Git while the
-example remains committed. The script is standard library only (Python 3) and
-talks Cloudflare only through ``scripts/cloudflare.py``.
+Credentials reach Cloudflare through one of two transports, chosen by the
+config file's ``transport`` key or the ``--transport`` flag:
+
+* ``rest`` (the default) reads an API token from the environment variable
+  named by the config, never from the config file.
+* ``wrangler`` uses the owner's ``wrangler login`` session by driving the
+  wrangler CLI, and reads no API token at all. It removes Cloudflare
+  credential variables from the child environment so that a token exported
+  for the REST transport cannot silently override the login session.
+
+A filled-in config can stay out of Git while the example remains committed.
+The script is standard library only (Python 3). The REST transport talks
+Cloudflare through ``scripts/cloudflare.py``; the wrangler transport shells
+out to the ``wrangler`` binary.
 
 To preview the plan offline, run::
 
@@ -30,7 +40,9 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
+import tempfile
 import urllib.parse
 from collections import namedtuple
 from pathlib import Path
@@ -43,6 +55,17 @@ import cloudflare  # noqa: E402  (local module, added to sys.path above)
 
 DEFAULT_API_TOKEN_ENV = "CLOUDFLARE_API_TOKEN"
 DEFAULT_MIGRATIONS_DIR = _SCRIPTS_DIR.parent / "db" / "migrations"
+
+# Credential variables that would otherwise make wrangler ignore the stored
+# ``wrangler login`` session. The wrangler transport removes them so the
+# selected authentication path is the only one in play.
+WRANGLER_SCRUBBED_ENV = (
+    "CLOUDFLARE_API_TOKEN",
+    "CLOUDFLARE_API_KEY",
+    "CLOUDFLARE_API_USER_SERVICE_KEY",
+    "CLOUDFLARE_EMAIL",
+    "CLOUDFLARE_ACCOUNT_ID",
+)
 
 # Suffixes of FTS5 shadow tables (passage_fts_data, passage_fts_idx, ...),
 # excluded from the reported table list because they are implementation
@@ -65,7 +88,8 @@ class SetupError(Exception):
 
 Config = namedtuple(
     "Config",
-    "account_id database_name r2_bucket_name migrations_dir api_token_env",
+    "account_id database_name r2_bucket_name migrations_dir api_token_env "
+    "transport",
 )
 
 
@@ -84,8 +108,15 @@ def _is_hex_account_id(value):
     )
 
 
-def load_config(path):
+def _is_placeholder_account_id(value):
+    return value == "0" * 32
+
+
+def load_config(path, allow_blank_account_id=False):
     """Parse and validate the setup configuration file.
+
+    ``account_id`` may be blank only when ``allow_blank_account_id`` is true;
+    the wrangler transport derives it from ``wrangler whoami --json`` instead.
 
     Raises ``ConfigError`` naming the missing or malformed field. Errors never
     echo a value from the file, so a secret accidentally pasted into the
@@ -119,11 +150,18 @@ def load_config(path):
 
     account_id = raw.get("account_id", "").strip()
     if not account_id:
-        raise ConfigError("missing config field: account_id")
-    if not _is_hex_account_id(account_id):
+        if not allow_blank_account_id:
+            raise ConfigError("missing config field: account_id")
+    elif not _is_hex_account_id(account_id):
         raise ConfigError(
             "malformed account_id: must be 32 hexadecimal characters "
             "(your Cloudflare account ID)"
+        )
+    elif _is_placeholder_account_id(account_id):
+        raise ConfigError(
+            "account_id is the all-zero placeholder, not a real Cloudflare "
+            "account ID; set your real account ID, or leave it blank when "
+            "using the wrangler transport"
         )
 
     database_name = raw.get("database_name", "").strip()
@@ -172,12 +210,20 @@ def load_config(path):
             "environment variable name"
         )
 
+    transport = raw.get("transport", "rest").strip()
+    if transport not in ("rest", "wrangler"):
+        raise ConfigError(
+            "malformed transport: must be 'rest' (API token) or 'wrangler' "
+            "(`wrangler login` session)"
+        )
+
     return Config(
         account_id=account_id,
         database_name=database_name,
         r2_bucket_name=r2_bucket_name,
         migrations_dir=migrations_dir,
         api_token_env=api_token_env,
+        transport=transport,
     )
 
 
@@ -440,9 +486,8 @@ def run(config, client, *, dry_run=False):
         else:
             _apply_migrations(config, database_id, client, lines)
 
-        step = "list R2 buckets"
-        buckets = client.list_r2_buckets()
-        if config.r2_bucket_name in buckets:
+        step = "check R2 bucket"
+        if client.r2_bucket_exists(config.r2_bucket_name):
             lines.append(f"R2 bucket {config.r2_bucket_name!r} already exists")
         elif dry_run:
             lines.append(f"would create R2 bucket {config.r2_bucket_name!r}")
@@ -462,6 +507,281 @@ def run(config, client, *, dry_run=False):
         raise SetupError(step, str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise SetupError(step, f"{exc.__class__.__name__}: {exc}") from exc
+
+
+# --------------------------------------------------------------------------
+# Wrangler CLI transport
+# --------------------------------------------------------------------------
+
+CliResult = namedtuple("CliResult", "stdout exit_code stderr")
+
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _strip_ansi(text):
+    """Remove ANSI colour escapes from wrangler's human-readable output."""
+    return _ANSI_ESCAPE_RE.sub("", text)
+
+
+def _whoami_payload(stdout):
+    """Return the parsed ``wrangler whoami --json`` payload, if it is valid."""
+    try:
+        data = json.loads(stdout)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _whoami_account_ids(stdout):
+    """Return the account ids listed by ``wrangler whoami --json``."""
+    data = _whoami_payload(stdout)
+    if data is None:
+        return []
+    ids = []
+    accounts = data.get("accounts")
+    if isinstance(accounts, list):
+        for account in accounts:
+            if isinstance(account, dict) and account.get("id"):
+                ids.append(account["id"])
+    if not ids:
+        top_level = data.get("account_id")
+        if top_level:
+            ids.append(top_level)
+    return ids
+
+
+def _parse_d1_execute_rows(stdout, step="apply migrations"):
+    """Parse ``wrangler d1 execute --json`` output into row dicts."""
+    try:
+        data = json.loads(stdout)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise SetupError(
+            step, f"could not parse 'wrangler d1 execute --json' output: {exc}"
+        ) from exc
+    if not isinstance(data, list):
+        raise SetupError(
+            step,
+            "unexpected 'wrangler d1 execute --json' output (expected a list)",
+        )
+    rows = []
+    for statement_result in data:
+        if isinstance(statement_result, dict):
+            rows.extend(statement_result.get("results") or [])
+    return rows
+
+
+def _display_argv(argv):
+    """Render argv for an error message without echoing SQL or secrets."""
+    display = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--command":
+            display.extend([arg, "<sql>"])
+            i += 2
+            continue
+        display.append(arg)
+        i += 1
+    return " ".join(display)
+
+
+def _wrangler_json_error(stdout):
+    """Return the error text from wrangler's JSON-mode failure payload."""
+    try:
+        data = json.loads(stdout or "")
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    error = data.get("error")
+    if isinstance(error, dict):
+        text = error.get("text") or error.get("message")
+        if text:
+            return str(text).strip()
+        if error:
+            return json.dumps(error)
+    elif isinstance(error, str):
+        return error.strip()
+    return ""
+
+
+def _cli_failure_message(argv, result):
+    """Build a safe failure message from a non-zero wrangler exit."""
+    detail = _wrangler_json_error(result.stdout)
+    if not detail:
+        stderr_lines = (result.stderr or "").strip().splitlines()
+        detail = stderr_lines[0] if stderr_lines else ""
+    detail = detail or f"exit code {result.exit_code}"
+    return f"wrangler {_display_argv(argv)} failed: {detail}"
+
+
+_MISSING_BUCKET_RE = re.compile(
+    r"\b(?:404|1000[67])\b|does not exist|not found", re.IGNORECASE
+)
+
+
+def _is_missing_bucket_result(result):
+    """Recognise wrangler's not-found response for ``r2 bucket info``."""
+    text = _strip_ansi((result.stdout or "") + "\n" + (result.stderr or ""))
+    return bool(_MISSING_BUCKET_RE.search(text))
+
+
+class WranglerClient:
+    """D1 and R2 operations through the owner's ``wrangler login`` session.
+
+    Implements the same six-method interface as
+    ``cloudflare.CloudflareClient`` so the setup orchestration does not branch
+    on the transport. A ``runner`` callable receives a wrangler argv list and
+    returns ``CliResult(stdout, exit_code, stderr)``; tests substitute a fake
+    so no wrangler binary or Cloudflare account is touched.
+    """
+
+    def __init__(self, account_id="", runner=None):
+        self.account_id = account_id
+        self.runner = runner if runner is not None else self._default_runner
+        self._env_warned = False
+
+    def _default_runner(self, argv):
+        env = dict(os.environ)
+        ignored = [name for name in WRANGLER_SCRUBBED_ENV if name in env]
+        for name in ignored:
+            del env[name]
+        if ignored and not self._env_warned:
+            self._env_warned = True
+            print(
+                "warning: ignoring " + ", ".join(ignored) + " for the "
+                "wrangler transport; using the 'wrangler login' session",
+                file=sys.stderr,
+            )
+        if self.account_id:
+            env["CLOUDFLARE_ACCOUNT_ID"] = self.account_id
+        completed = subprocess.run(
+            ["wrangler", *argv],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        return CliResult(completed.stdout, completed.returncode, completed.stderr)
+
+    def _run(self, argv, step):
+        result = self.runner(list(argv))
+        if result.exit_code != 0:
+            raise SetupError(step, _cli_failure_message(argv, result))
+        return result
+
+    def authenticate(self):
+        """Verify the login and resolve ``account_id`` when it is blank."""
+        result = self.runner(["whoami", "--json"])
+        payload = _whoami_payload(result.stdout)
+        ids = _whoami_account_ids(result.stdout)
+        if (
+            result.exit_code != 0
+            or payload is None
+            or payload.get("loggedIn") is False
+            or not ids
+        ):
+            raise SetupError(
+                "authenticate",
+                "wrangler whoami --json reports you are not logged in or "
+                "have no accounts; run 'wrangler login' first, then retry",
+            )
+        if _is_placeholder_account_id(self.account_id):
+            raise SetupError(
+                "authenticate",
+                "account_id is the all-zero placeholder, not a real "
+                "Cloudflare account ID; set your real account ID, or leave "
+                "it blank to derive it from 'wrangler whoami --json'",
+            )
+        if self.account_id:
+            normalized = self.account_id.lower()
+            if normalized not in {account_id.lower() for account_id in ids}:
+                raise SetupError(
+                    "authenticate",
+                    f"configured account_id {self.account_id} is not one of "
+                    "the accounts wrangler is logged in to "
+                    f"({', '.join(ids)}); set account_id to one of those, "
+                    "or leave it blank to use the only account",
+                )
+            self.account_id = normalized
+            return
+        if len(ids) > 1:
+            raise SetupError(
+                "authenticate",
+                "your login has more than one account; set account_id in the "
+                "config file to choose one",
+            )
+        self.account_id = ids[0].lower()
+
+    def list_d1_databases(self):
+        result = self._run(["d1", "list", "--json"], "list D1 databases")
+        try:
+            data = json.loads(result.stdout)
+        except (json.JSONDecodeError, TypeError) as exc:
+            raise SetupError(
+                "list D1 databases",
+                f"could not parse 'wrangler d1 list --json' output: {exc}",
+            ) from exc
+        if not isinstance(data, list):
+            raise SetupError(
+                "list D1 databases",
+                "unexpected 'wrangler d1 list --json' output (expected a list)",
+            )
+        return [database for database in data if isinstance(database, dict)]
+
+    def create_d1_database(self, name):
+        self._run(["d1", "create", name], "create D1 database")
+        for database in self.list_d1_databases():
+            if database.get("name") == name:
+                return database
+        raise SetupError(
+            "create D1 database",
+            f"wrangler d1 create {name!r} succeeded but the database is not "
+            "in the listing",
+        )
+
+    def query_d1(self, database_id, sql):
+        result = self._run(
+            ["d1", "execute", database_id, "--remote", "--command", sql,
+             "--json"],
+            "apply migrations",
+        )
+        return _parse_d1_execute_rows(result.stdout, "apply migrations")
+
+    def batch_d1(self, database_id, statements):
+        sql = "\n".join(statements)
+        if not sql.rstrip().endswith(";"):
+            sql += ";"
+        fd, path = tempfile.mkstemp(
+            prefix="whatwasthatnow-migration-", suffix=".sql"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(sql + "\n")
+            self._run(
+                ["d1", "execute", database_id, "--remote", "--file", path,
+                 "--json"],
+                "apply migrations",
+            )
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    def r2_bucket_exists(self, name):
+        argv = ["r2", "bucket", "info", name, "--json"]
+        result = self.runner(argv)
+        if result.exit_code == 0:
+            return True
+        if _is_missing_bucket_result(result):
+            return False
+        raise SetupError(
+            "check R2 bucket", _cli_failure_message(argv, result)
+        )
+
+    def create_r2_bucket(self, name):
+        self._run(["r2", "bucket", "create", name], "create R2 bucket")
 
 
 # --------------------------------------------------------------------------
@@ -680,6 +1000,17 @@ def parse_args(argv):
         help="print what would be done without making any mutating call",
     )
     parser.add_argument(
+        "--transport",
+        choices=("rest", "wrangler"),
+        default=None,
+        help=(
+            "how to reach Cloudflare: 'rest' reads the API token from the "
+            "environment; 'wrangler' drives the wrangler CLI with the "
+            "'wrangler login' session (no token). Overrides the config file's "
+            "transport key."
+        ),
+    )
+    parser.add_argument(
         "--fake-transport",
         action="store_true",
         help=(
@@ -690,21 +1021,33 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-def main(argv=None, transport=None, environ=None, stdout=None, stderr=None):
+def main(argv=None, transport=None, environ=None, stdout=None, stderr=None,
+         wrangler_runner=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     out = stdout if stdout is not None else sys.stdout
     err = stderr if stderr is not None else sys.stderr
     env = os.environ if environ is None else environ
     secrets = []
     try:
-        config = load_config(args.config)
+        config = load_config(args.config, allow_blank_account_id=True)
+        transport_name = (
+            args.transport if args.transport is not None else config.transport
+        )
         if args.fake_transport:
             token = ""
+            client = build_client(config, token, transport=DemoTransport())
+        elif transport_name == "wrangler":
+            client = WranglerClient(config.account_id, runner=wrangler_runner)
+            client.authenticate()
         else:
+            if not config.account_id:
+                raise ConfigError(
+                    "missing config field: account_id (or use "
+                    "--transport wrangler)"
+                )
             token = resolve_token(config, env)
             secrets = [token]
-        client_transport = DemoTransport() if args.fake_transport else transport
-        client = build_client(config, token, transport=client_transport)
+            client = build_client(config, token, transport=transport)
         for line in run(config, client, dry_run=args.dry_run):
             print(_redact(line, secrets), file=out)
         return 0

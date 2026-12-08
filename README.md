@@ -8,6 +8,72 @@ Status: early work in progress at phase P2.
 
 This repository contains only invented sample data; real documents never belong in it.
 
+## Setup
+
+The setup script creates the D1 database, applies each SQL migration once,
+and creates the R2 bucket, from one configuration file:
+
+```sh
+cp config/setup.example.conf config/setup.conf
+```
+
+Pick one authentication path.
+
+### With `wrangler login` (no API token)
+
+1. Log in once in an interactive terminal:
+
+   ```sh
+   wrangler login
+   ```
+
+2. Run the setup script with the wrangler transport twice, to confirm the
+   second run is a safe no-op:
+
+   ```sh
+   python3 scripts/setup.py --config config/setup.conf --transport wrangler
+   python3 scripts/setup.py --config config/setup.conf --transport wrangler
+   ```
+
+   The script checks `wrangler whoami --json` first and tells you to run
+   `wrangler login` if you are not authenticated. Leave `account_id` blank
+   when your login has one account, or set it in the config when your login
+   has several; `config/setup.example.conf` describes the rules. The first
+   run creates the database and bucket and applies the migrations; the second
+   run reports that everything already exists. Cloudflare credential
+   variables such as `CLOUDFLARE_API_TOKEN` are removed from the wrangler
+   child environment (with a warning) so the login session is the only
+   credential source.
+
+### With an API token
+
+1. Put the real account ID in `config/setup.conf` (the REST transport
+   requires it; the example file leaves it blank):
+
+   ```sh
+   account_id = your-32-character-account-id
+   ```
+
+2. Put the token in your environment (never in the config file):
+
+   ```sh
+   export CLOUDFLARE_API_TOKEN=...
+   ```
+
+3. Run the setup script with the REST transport (the default) twice, to
+   confirm the second run is a safe no-op:
+
+   ```sh
+   python3 scripts/setup.py --config config/setup.conf
+   python3 scripts/setup.py --config config/setup.conf
+   ```
+
+Preview the plan offline with the fake transport:
+
+```sh
+python3 scripts/setup.py --dry-run --fake-transport --config config/setup.example.conf
+```
+
 ## Checks
 
 Every pull request runs two GitHub Actions checks:
