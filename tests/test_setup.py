@@ -117,13 +117,14 @@ class FakeWranglerCli:
     BASE = "https://api.cloudflare.com/client/v4"
 
     def __init__(self, transport, account_id=VALID_ACCOUNT_ID, fail_on=None,
-                 accounts=None):
+                 accounts=None, r2_list_page_size=None):
         self.transport = transport
         self.account_id = account_id
         self.fail_on = dict(fail_on or {})
         self.accounts = accounts if accounts is not None else [
             {"name": "WhatWasThatNow", "id": account_id}
         ]
+        self.r2_list_page_size = r2_list_page_size
         self.calls = []
         self.rest = setup.cloudflare.CloudflareClient(
             account_id, "", transport=transport
@@ -135,8 +136,6 @@ class FakeWranglerCli:
         failure = self._failure_for(argv)
         if failure is not None:
             return failure
-        if argv == ["whoami"]:
-            return setup.CliResult("", 0, "")
         if argv == ["whoami", "--json"]:
             return setup.CliResult(
                 json.dumps({
@@ -172,20 +171,37 @@ class FakeWranglerCli:
                 "",
             )
         if argv[:3] == ["r2", "bucket", "list"]:
+            names = sorted(self.rest.list_r2_buckets())
+            if self.r2_list_page_size is not None:
+                names = names[:self.r2_list_page_size]
             lines = []
-            for name in sorted(self.rest.list_r2_buckets()):
+            for name in names:
                 lines.append(f"name:         {name}")
                 lines.append("creation_date: 2026-01-01T00:00:00Z")
             return setup.CliResult("\n\n".join(lines), 0, "")
+        if argv[:3] == ["r2", "bucket", "info"]:
+            name = argv[3]
+            if name not in self.rest.list_r2_buckets():
+                return setup.CliResult(
+                    "", 1, "Failed to fetch bucket - 404: Not Found;"
+                )
+            return setup.CliResult(
+                json.dumps({
+                    "name": name,
+                    "created": "2026-01-01T00:00:00Z",
+                    "location": "enam",
+                    "default_storage_class": "Standard",
+                }),
+                0,
+                "",
+            )
         if argv[:3] == ["r2", "bucket", "create"]:
             self.rest.create_r2_bucket(argv[3])
             return setup.CliResult("", 0, "")
         return setup.CliResult("", 1, f"unhandled wrangler argv: {argv}")
 
     def _failure_for(self, argv):
-        if argv == ["whoami"]:
-            key = "whoami"
-        elif argv == ["whoami", "--json"]:
+        if argv == ["whoami", "--json"]:
             key = "whoami_json"
         elif argv[:2] == ["d1", "list"]:
             key = "list_d1"
@@ -195,6 +211,8 @@ class FakeWranglerCli:
             key = "execute"
         elif argv[:3] == ["r2", "bucket", "list"]:
             key = "list_r2"
+        elif argv[:3] == ["r2", "bucket", "info"]:
+            key = "info_r2"
         elif argv[:3] == ["r2", "bucket", "create"]:
             key = "create_r2"
         else:
@@ -693,19 +711,38 @@ class WranglerTransportTest(unittest.TestCase):
         )
 
     def test_unauthenticated_whoami_failure_stops_with_login_message(self):
-        fake = FakeWranglerCli(
-            setup.DemoTransport(), fail_on={"whoami": (1, "not logged in")}
-        )
-        code, out, err = self.run_wrangler(
-            fake,
-            ["--config", str(self.config_path()), "--transport", "wrangler"],
-        )
-        self.assertEqual(code, 1)
-        self.assertIn("setup failed at step: authenticate", err)
-        self.assertIn("wrangler login", err)
-        self.assertNotIn("setup complete", out)
-        # Authentication is checked first; nothing else runs.
-        self.assertEqual(fake.calls, [["whoami"]])
+        for account_id in (VALID_ACCOUNT_ID, ""):
+            with self.subTest(account_id=account_id):
+                fake = FakeWranglerCli(
+                    setup.DemoTransport(),
+                    fail_on={"whoami_json": (1, '{"loggedIn":false}')},
+                )
+                code, out, err = self.run_wrangler(
+                    fake,
+                    ["--config", str(self.config_path(account_id=account_id)),
+                     "--transport", "wrangler"],
+                )
+                self.assertEqual(code, 1)
+                self.assertIn("setup failed at step: authenticate", err)
+                self.assertIn("wrangler login", err)
+                self.assertNotIn("setup complete", out)
+                # Authentication is checked first; nothing else runs.
+                self.assertEqual(fake.calls, [["whoami", "--json"]])
+
+    def test_logged_out_whoami_payload_is_rejected_even_on_exit_zero(self):
+        fake = FakeWranglerCli(setup.DemoTransport())
+
+        def runner(argv):
+            if argv == ["whoami", "--json"]:
+                return setup.CliResult(
+                    json.dumps({"loggedIn": False, "accounts": []}), 0, ""
+                )
+            return fake(argv)
+
+        client = setup.WranglerClient(VALID_ACCOUNT_ID, runner=runner)
+        with self.assertRaises(setup.SetupError) as ctx:
+            client.authenticate()
+        self.assertIn("wrangler login", str(ctx.exception))
 
     def test_fresh_account_calls_in_order_and_cleans_temp_files(self):
         fake = FakeWranglerCli(setup.DemoTransport())
@@ -734,19 +771,19 @@ class WranglerTransportTest(unittest.TestCase):
         def first_index(predicate):
             return next(i for i, c in enumerate(fake.calls) if predicate(c))
 
-        whoami = first_index(lambda c: c == ["whoami"])
+        whoami = first_index(lambda c: c == ["whoami", "--json"])
         list_d1 = first_index(lambda c: c[:2] == ["d1", "list"])
         create_d1 = first_index(lambda c: c[:2] == ["d1", "create"])
         file_execute = first_index(lambda c: "--file" in c)
-        list_r2 = first_index(lambda c: c[:3] == ["r2", "bucket", "list"])
+        info_r2 = first_index(lambda c: c[:3] == ["r2", "bucket", "info"])
         create_r2 = first_index(
             lambda c: c[:3] == ["r2", "bucket", "create"]
         )
         self.assertLess(whoami, list_d1)
         self.assertLess(list_d1, create_d1)
         self.assertLess(create_d1, file_execute)
-        self.assertLess(file_execute, list_r2)
-        self.assertLess(list_r2, create_r2)
+        self.assertLess(file_execute, info_r2)
+        self.assertLess(info_r2, create_r2)
         self.assertEqual(
             sum(1 for c in fake.calls if "--file" in c),
             len(list(MIGRATIONS_DIR.glob("*.sql"))),
@@ -886,18 +923,63 @@ class WranglerTransportTest(unittest.TestCase):
         self.assertIn("execute boom", err)
         self.assertNotIn("setup complete", out)
 
-    def test_list_r2_failure_names_the_step(self):
+    def test_check_r2_failure_names_the_step(self):
         fake = FakeWranglerCli(
-            setup.DemoTransport(), fail_on={"list_r2": (1, "r2 list boom")}
+            setup.DemoTransport(), fail_on={"info_r2": (1, "r2 info boom")}
         )
         code, out, err = self.run_wrangler(
             fake, ["--config", str(self.config_path()),
                    "--transport", "wrangler"]
         )
         self.assertEqual(code, 1)
-        self.assertIn("setup failed at step: list R2 buckets", err)
-        self.assertIn("r2 list boom", err)
+        self.assertIn("setup failed at step: check R2 bucket", err)
+        self.assertIn("r2 info boom", err)
         self.assertNotIn("setup complete", out)
+
+    def test_bucket_info_finds_bucket_missing_from_listing_page(self):
+        buckets = {f"unrelated-bucket-{index:03d}" for index in range(120)}
+        buckets.add(BUCKET_NAME)
+        transport = setup.DemoTransport(
+            databases={DATABASE_NAME: "d1-target"}, buckets=buckets
+        )
+        fake = FakeWranglerCli(transport, r2_list_page_size=5)
+        code, out, err = self.run_wrangler(
+            fake, ["--config", str(self.config_path()),
+                   "--transport", "wrangler"]
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("R2 bucket 'whatwasthatnow-files' already exists", out)
+        self.assertEqual(
+            sum(1 for c in fake.calls
+                if c[:3] == ["r2", "bucket", "create"]),
+            0,
+        )
+        self.assertIn(
+            ["r2", "bucket", "info", BUCKET_NAME, "--json"], fake.calls
+        )
+
+    def test_unparseable_execute_json_fails_named_step(self):
+        transport = setup.DemoTransport(
+            databases={DATABASE_NAME: "d1-9000"}
+        )
+        fake = FakeWranglerCli(transport)
+
+        def runner(argv):
+            if argv[:2] == ["d1", "execute"] and "--command" in argv:
+                return setup.CliResult("not json", 0, "")
+            return fake(argv)
+
+        code, out, err = self.run_wrangler(
+            runner, ["--config", str(self.config_path()),
+                     "--transport", "wrangler"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("setup failed at step: apply migrations", err)
+        self.assertIn("could not parse 'wrangler d1 execute --json'", err)
+        self.assertNotIn("setup complete", out)
+        self.assertEqual(
+            sum(1 for c in fake.calls if "--file" in c), 0
+        )
 
     def test_create_r2_failure_names_the_step(self):
         fake = FakeWranglerCli(
@@ -962,13 +1044,10 @@ class WranglerTransportTest(unittest.TestCase):
 
     def test_configured_account_id_wins_over_whoami(self):
         fake = FakeWranglerCli(setup.DemoTransport(), account_id="a" * 32)
-        code, out, err = self.run_wrangler(
-            fake,
-            ["--config", str(self.config_path()),
-             "--transport", "wrangler"],
-        )
-        self.assertEqual(code, 0, err)
-        self.assertNotIn(["whoami", "--json"], fake.calls)
+        client = setup.WranglerClient(VALID_ACCOUNT_ID, runner=fake)
+        client.authenticate()
+        self.assertEqual(client.account_id, VALID_ACCOUNT_ID)
+        self.assertIn(["whoami", "--json"], fake.calls)
 
     def test_multiple_accounts_requires_config_account_id(self):
         fake = FakeWranglerCli(
@@ -983,12 +1062,12 @@ class WranglerTransportTest(unittest.TestCase):
             client.authenticate()
         self.assertIn("more than one account", str(ctx.exception))
 
-    def test_whoami_without_account_id_fails_clearly(self):
+    def test_whoami_without_accounts_asks_for_login(self):
         fake = FakeWranglerCli(setup.DemoTransport(), accounts=[])
         client = setup.WranglerClient("", runner=fake)
         with self.assertRaises(setup.SetupError) as ctx:
             client.authenticate()
-        self.assertIn("could not find an account id", str(ctx.exception))
+        self.assertIn("wrangler login", str(ctx.exception))
 
     def test_config_transport_wrangler_is_used_without_flag(self):
         fake = FakeWranglerCli(setup.DemoTransport())

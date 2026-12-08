@@ -463,9 +463,8 @@ def run(config, client, *, dry_run=False):
         else:
             _apply_migrations(config, database_id, client, lines)
 
-        step = "list R2 buckets"
-        buckets = client.list_r2_buckets()
-        if config.r2_bucket_name in buckets:
+        step = "check R2 bucket"
+        if client.r2_bucket_exists(config.r2_bucket_name):
             lines.append(f"R2 bucket {config.r2_bucket_name!r} already exists")
         elif dry_run:
             lines.append(f"would create R2 bucket {config.r2_bucket_name!r}")
@@ -501,13 +500,19 @@ def _strip_ansi(text):
     return _ANSI_ESCAPE_RE.sub("", text)
 
 
-def _whoami_account_ids(stdout):
-    """Return the account ids listed by ``wrangler whoami --json``."""
+def _whoami_payload(stdout):
+    """Return the parsed ``wrangler whoami --json`` payload, if it is valid."""
     try:
         data = json.loads(stdout)
     except (json.JSONDecodeError, TypeError):
-        return []
-    if not isinstance(data, dict):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _whoami_account_ids(stdout):
+    """Return the account ids listed by ``wrangler whoami --json``."""
+    data = _whoami_payload(stdout)
+    if data is None:
         return []
     ids = []
     accounts = data.get("accounts")
@@ -522,17 +527,23 @@ def _whoami_account_ids(stdout):
     return ids
 
 
-def _parse_d1_execute_rows(stdout):
+def _parse_d1_execute_rows(stdout, step="apply migrations"):
     """Parse ``wrangler d1 execute --json`` output into row dicts."""
     try:
         data = json.loads(stdout)
-    except (json.JSONDecodeError, TypeError):
-        return []
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise SetupError(
+            step, f"could not parse 'wrangler d1 execute --json' output: {exc}"
+        ) from exc
+    if not isinstance(data, list):
+        raise SetupError(
+            step,
+            "unexpected 'wrangler d1 execute --json' output (expected a list)",
+        )
     rows = []
-    if isinstance(data, list):
-        for statement_result in data:
-            if isinstance(statement_result, dict):
-                rows.extend(statement_result.get("results") or [])
+    for statement_result in data:
+        if isinstance(statement_result, dict):
+            rows.extend(statement_result.get("results") or [])
     return rows
 
 
@@ -575,6 +586,17 @@ def _cli_failure_message(argv, result):
     return f"wrangler {_display_argv(argv)} failed: {detail}"
 
 
+_MISSING_BUCKET_RE = re.compile(
+    r"\b(?:404|1000[67])\b|does not exist|not found", re.IGNORECASE
+)
+
+
+def _is_missing_bucket_result(result):
+    """Recognise wrangler's not-found response for ``r2 bucket info``."""
+    text = _strip_ansi((result.stdout or "") + "\n" + (result.stderr or ""))
+    return bool(_MISSING_BUCKET_RE.search(text))
+
+
 class WranglerClient:
     """D1 and R2 operations through the owner's ``wrangler login`` session.
 
@@ -610,29 +632,22 @@ class WranglerClient:
 
     def authenticate(self):
         """Verify the login and resolve ``account_id`` when it is blank."""
-        result = self.runner(["whoami"])
-        if result.exit_code != 0:
+        result = self.runner(["whoami", "--json"])
+        payload = _whoami_payload(result.stdout)
+        ids = _whoami_account_ids(result.stdout)
+        if (
+            result.exit_code != 0
+            or payload is None
+            or payload.get("loggedIn") is False
+            or not ids
+        ):
             raise SetupError(
                 "authenticate",
-                "wrangler whoami failed: you are not authenticated; "
-                "run 'wrangler login' first, then retry",
+                "wrangler whoami --json reports you are not logged in or "
+                "have no accounts; run 'wrangler login' first, then retry",
             )
         if self.account_id:
             return
-        result = self.runner(["whoami", "--json"])
-        if result.exit_code != 0:
-            raise SetupError(
-                "authenticate",
-                "wrangler whoami --json failed; run 'wrangler login' first, "
-                "then retry",
-            )
-        ids = _whoami_account_ids(result.stdout)
-        if not ids:
-            raise SetupError(
-                "authenticate",
-                "could not find an account id in 'wrangler whoami --json'; "
-                "set account_id in the config file",
-            )
         if len(ids) > 1:
             raise SetupError(
                 "authenticate",
@@ -674,7 +689,7 @@ class WranglerClient:
              "--json"],
             "apply migrations",
         )
-        return _parse_d1_execute_rows(result.stdout)
+        return _parse_d1_execute_rows(result.stdout, "apply migrations")
 
     def batch_d1(self, database_id, statements):
         sql = "\n".join(statements)
@@ -700,6 +715,17 @@ class WranglerClient:
     def list_r2_buckets(self):
         result = self._run(["r2", "bucket", "list"], "list R2 buckets")
         return _parse_r2_bucket_list(result.stdout)
+
+    def r2_bucket_exists(self, name):
+        argv = ["r2", "bucket", "info", name, "--json"]
+        result = self.runner(argv)
+        if result.exit_code == 0:
+            return True
+        if _is_missing_bucket_result(result):
+            return False
+        raise SetupError(
+            "check R2 bucket", _cli_failure_message(argv, result)
+        )
 
     def create_r2_bucket(self, name):
         self._run(["r2", "bucket", "create", name], "create R2 bucket")

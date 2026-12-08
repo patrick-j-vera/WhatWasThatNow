@@ -208,6 +208,9 @@ class CloudflareClient:
                 return buckets
             cursor = next_cursor
 
+    def r2_bucket_exists(self, name):
+        return name in self.list_r2_buckets()
+
     def create_r2_bucket(self, name):
         return self._request(
             "POST",
