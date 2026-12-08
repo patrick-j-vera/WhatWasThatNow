@@ -35,15 +35,15 @@ Pick one authentication path.
    python3 scripts/setup.py --config config/setup.conf --transport wrangler
    ```
 
-   The script checks `wrangler whoami` first and tells you to run
-   `wrangler login` if you are not authenticated. If `account_id` is left
-   blank in the config, it is derived from `wrangler whoami --json`; a
-   configured `account_id` must match one of the accounts `wrangler whoami`
-   reports. The first run creates the database and bucket and applies the
-   migrations; the second run reports that everything already exists.
-   Cloudflare credential variables such as `CLOUDFLARE_API_TOKEN` are removed
-   from the wrangler child environment (with a warning) so the login session
-   is the only credential source.
+   The script checks `wrangler whoami --json` first and tells you to run
+   `wrangler login` if you are not authenticated. Leave `account_id` blank
+   when your login has one account, or set it in the config when your login
+   has several; `config/setup.example.conf` describes the rules. The first
+   run creates the database and bucket and applies the migrations; the second
+   run reports that everything already exists. Cloudflare credential
+   variables such as `CLOUDFLARE_API_TOKEN` are removed from the wrangler
+   child environment (with a warning) so the login session is the only
+   credential source.
 
 ### With an API token
 

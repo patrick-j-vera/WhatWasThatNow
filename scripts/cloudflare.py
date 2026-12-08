@@ -1,13 +1,16 @@
 """Cloudflare REST API client for D1 and R2, standard library only.
 
-This module is the single boundary where WhatWasThatNow talks to Cloudflare.
-Everything Cloudflare-specific lives here behind a small transport seam:
-``CloudflareClient`` takes a transport object whose ``request`` method performs
-one HTTP exchange, so the setup script and its tests can substitute a fake
-transport and never touch the network. Setup needs only bucket administration,
-which uses the REST API; object uploads in a later phase can use R2's
-S3-compatible interface behind the same seam, or this module can be swapped
-for another storage backend without changing ``scripts/setup.py``.
+This module is the REST boundary where WhatWasThatNow talks to Cloudflare.
+Everything Cloudflare-specific for that path lives here behind a small
+transport seam: ``CloudflareClient`` takes a transport object whose
+``request`` method performs one HTTP exchange, so the setup script and its
+tests can substitute a fake transport and never touch the network. The setup
+script's wrangler transport is the alternative boundary: it drives the
+wrangler CLI with the owner's ``wrangler login`` session. Setup uses the REST
+API for D1 database and migration administration and for R2 bucket
+administration; object uploads in a later phase can use R2's S3-compatible
+interface behind the same seam, or this module can be swapped for another
+storage backend without changing ``scripts/setup.py``.
 
 The API token is used only to build the ``Authorization`` header. It is never
 placed in a URL, never returned, and never interpolated into an error message;

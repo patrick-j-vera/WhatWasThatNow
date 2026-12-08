@@ -10,8 +10,9 @@ cleared/
 .dev.vars
 .dev.vars.*
 
-# The real setup configuration (the API token stays in the environment; this
-# file is ignored so a filled-in copy can never reach Git). The committed
+# The real setup configuration. It holds no secret: the REST transport reads
+# the API token from the environment, and the wrangler transport uses the login
+# session. It is ignored so a filled-in copy can never reach Git; the committed
 # config/setup.example.conf stays visible.
 config/setup.conf
 
