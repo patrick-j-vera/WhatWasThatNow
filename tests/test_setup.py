@@ -367,6 +367,17 @@ class SetupRunTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("setup complete", out)
 
+    def test_fake_transport_accepts_blank_account_id(self):
+        config = str(self.config_path(account_id=""))
+        code, out, err = run_setup(
+            ["--config", config, "--dry-run", "--fake-transport"],
+            transport=None,
+            environ={},
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("would create D1 database 'whatwasthatnow-db'", out)
+        self.assertIn("would create R2 bucket 'whatwasthatnow-files'", out)
+
 
 class FailureTest(unittest.TestCase):
     def setUp(self):
@@ -964,6 +975,33 @@ class WranglerTransportTest(unittest.TestCase):
             ["r2", "bucket", "info", BUCKET_NAME, "--json"], fake.calls
         )
 
+    def test_json_error_stdout_is_reported_as_failure_detail(self):
+        transport = setup.DemoTransport(
+            databases={DATABASE_NAME: "d1-9000"}
+        )
+        fake = FakeWranglerCli(transport)
+
+        def runner(argv):
+            if argv[:2] == ["d1", "execute"]:
+                return setup.CliResult(
+                    json.dumps({"error": {
+                        "text": "D1_ERROR: table source_file already exists"
+                    }}),
+                    1,
+                    "",
+                )
+            return fake(argv)
+
+        code, out, err = self.run_wrangler(
+            runner, ["--config", str(self.config_path()),
+                     "--transport", "wrangler"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("setup failed at step: apply migrations", err)
+        self.assertIn("D1_ERROR: table source_file already exists", err)
+        self.assertNotIn("exit code 1", err)
+        self.assertNotIn("setup complete", out)
+
     def test_unparseable_execute_json_fails_named_step(self):
         transport = setup.DemoTransport(
             databases={DATABASE_NAME: "d1-9000"}
@@ -1056,6 +1094,16 @@ class WranglerTransportTest(unittest.TestCase):
         client.authenticate()
         self.assertEqual(client.account_id, VALID_ACCOUNT_ID)
         self.assertIn(["whoami", "--json"], fake.calls)
+
+    def test_configured_uppercase_account_id_matches_case_insensitively(self):
+        fake = FakeWranglerCli(
+            setup.DemoTransport(), account_id=VALID_ACCOUNT_ID
+        )
+        client = setup.WranglerClient(
+            VALID_ACCOUNT_ID.upper(), runner=fake
+        )
+        client.authenticate()
+        self.assertEqual(client.account_id, VALID_ACCOUNT_ID)
 
     def test_configured_account_id_not_reported_by_whoami_fails(self):
         logged_in_id = "a" * 32

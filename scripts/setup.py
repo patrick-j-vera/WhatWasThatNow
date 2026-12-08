@@ -588,11 +588,33 @@ def _display_argv(argv):
     return " ".join(display)
 
 
+def _wrangler_json_error(stdout):
+    """Return the error text from wrangler's JSON-mode failure payload."""
+    try:
+        data = json.loads(stdout or "")
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    error = data.get("error")
+    if isinstance(error, dict):
+        text = error.get("text") or error.get("message")
+        if text:
+            return str(text).strip()
+        if error:
+            return json.dumps(error)
+    elif isinstance(error, str):
+        return error.strip()
+    return ""
+
+
 def _cli_failure_message(argv, result):
     """Build a safe failure message from a non-zero wrangler exit."""
-    stderr_lines = (result.stderr or "").strip().splitlines()
-    first_line = stderr_lines[0] if stderr_lines else ""
-    detail = first_line or f"exit code {result.exit_code}"
+    detail = _wrangler_json_error(result.stdout)
+    if not detail:
+        stderr_lines = (result.stderr or "").strip().splitlines()
+        detail = stderr_lines[0] if stderr_lines else ""
+    detail = detail or f"exit code {result.exit_code}"
     return f"wrangler {_display_argv(argv)} failed: {detail}"
 
 
@@ -664,7 +686,8 @@ class WranglerClient:
                 "it blank to derive it from 'wrangler whoami --json'",
             )
         if self.account_id:
-            if self.account_id not in ids:
+            normalized = self.account_id.lower()
+            if normalized not in {account_id.lower() for account_id in ids}:
                 raise SetupError(
                     "authenticate",
                     f"configured account_id {self.account_id} is not one of "
@@ -672,6 +695,7 @@ class WranglerClient:
                     f"({', '.join(ids)}); set account_id to one of those, "
                     "or leave it blank to use the only account",
                 )
+            self.account_id = normalized
             return
         if len(ids) > 1:
             raise SetupError(
@@ -679,7 +703,7 @@ class WranglerClient:
                 "your login has more than one account; set account_id in the "
                 "config file to choose one",
             )
-        self.account_id = ids[0]
+        self.account_id = ids[0].lower()
 
     def list_d1_databases(self):
         result = self._run(["d1", "list", "--json"], "list D1 databases")
@@ -1005,11 +1029,6 @@ def main(argv=None, transport=None, environ=None, stdout=None, stderr=None,
         transport_name = (
             args.transport if args.transport is not None else config.transport
         )
-        if transport_name == "rest" and not config.account_id:
-            raise ConfigError(
-                "missing config field: account_id (or use "
-                "--transport wrangler)"
-            )
         if args.fake_transport:
             token = ""
             client = build_client(config, token, transport=DemoTransport())
@@ -1017,6 +1036,11 @@ def main(argv=None, transport=None, environ=None, stdout=None, stderr=None,
             client = WranglerClient(config.account_id, runner=wrangler_runner)
             client.authenticate()
         else:
+            if not config.account_id:
+                raise ConfigError(
+                    "missing config field: account_id (or use "
+                    "--transport wrangler)"
+                )
             token = resolve_token(config, env)
             secrets = [token]
             client = build_client(config, token, transport=transport)
