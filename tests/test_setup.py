@@ -58,12 +58,14 @@ def write_config(directory, **overrides):
     return path
 
 
-def run_setup(argv, transport=None, environ=None, token=TOKEN):
+def run_setup(argv, transport=None, environ=None, token=TOKEN,
+              wrangler_runner=None):
     """Run setup.main with captured output; return (exit_code, stdout, stderr)."""
     env = dict(environ) if environ is not None else {"CLOUDFLARE_API_TOKEN": token}
     out, err = StringIO(), StringIO()
     code = setup.main(
-        argv, transport=transport, environ=env, stdout=out, stderr=err
+        argv, transport=transport, environ=env, stdout=out, stderr=err,
+        wrangler_runner=wrangler_runner,
     )
     return code, out.getvalue(), err.getvalue()
 
@@ -101,6 +103,107 @@ def requests_to(transport, method, suffix):
         (m, p, b) for m, p, b in transport.requests
         if m == method and p.endswith(suffix)
     ]
+
+
+class FakeWranglerCli:
+    """A fake wrangler CLI seam for ``setup.WranglerClient``.
+
+    Translates wrangler argv into the same operations on an in-memory
+    ``setup.DemoTransport`` account, so REST-fake and wrangler-fake runs over
+    the same logical account state converge identically. It never touches the
+    network or a real wrangler binary.
+    """
+
+    BASE = "https://api.cloudflare.com/client/v4"
+
+    def __init__(self, transport, account_id=VALID_ACCOUNT_ID, fail_on=None,
+                 accounts=None):
+        self.transport = transport
+        self.account_id = account_id
+        self.fail_on = dict(fail_on or {})
+        self.accounts = accounts if accounts is not None else [
+            {"name": "WhatWasThatNow", "id": account_id}
+        ]
+        self.calls = []
+        self.rest = setup.cloudflare.CloudflareClient(
+            account_id, "", transport=transport
+        )
+
+    def __call__(self, argv):
+        argv = list(argv)
+        self.calls.append(argv)
+        failure = self._failure_for(argv)
+        if failure is not None:
+            return failure
+        if argv == ["whoami"]:
+            return setup.CliResult("", 0, "")
+        if argv == ["whoami", "--json"]:
+            return setup.CliResult(
+                json.dumps({
+                    "loggedIn": True,
+                    "authType": "OAuth Token",
+                    "email": "owner@example.com",
+                    "accounts": self.accounts,
+                    "tokenPermissions": [],
+                }),
+                0,
+                "",
+            )
+        if argv[:2] == ["d1", "list"]:
+            return setup.CliResult(
+                json.dumps(self.rest.list_d1_databases()), 0, ""
+            )
+        if argv[:2] == ["d1", "create"]:
+            self.rest.create_d1_database(argv[2])
+            return setup.CliResult("", 0, "")
+        if argv[:2] == ["d1", "execute"]:
+            if "--file" in argv:
+                path = Path(argv[argv.index("--file") + 1])
+                statements = setup.split_sql_statements(
+                    path.read_text(encoding="utf-8")
+                )
+                self.rest.batch_d1(argv[2], statements)
+                return setup.CliResult("[]", 0, "")
+            sql = argv[argv.index("--command") + 1]
+            rows = self.rest.query_d1(argv[2], sql)
+            return setup.CliResult(
+                json.dumps([{"results": rows, "success": True, "meta": {}}]),
+                0,
+                "",
+            )
+        if argv[:3] == ["r2", "bucket", "list"]:
+            lines = []
+            for name in sorted(self.rest.list_r2_buckets()):
+                lines.append(f"name:         {name}")
+                lines.append("creation_date: 2026-01-01T00:00:00Z")
+            return setup.CliResult("\n\n".join(lines), 0, "")
+        if argv[:3] == ["r2", "bucket", "create"]:
+            self.rest.create_r2_bucket(argv[3])
+            return setup.CliResult("", 0, "")
+        return setup.CliResult("", 1, f"unhandled wrangler argv: {argv}")
+
+    def _failure_for(self, argv):
+        if argv == ["whoami"]:
+            key = "whoami"
+        elif argv == ["whoami", "--json"]:
+            key = "whoami_json"
+        elif argv[:2] == ["d1", "list"]:
+            key = "list_d1"
+        elif argv[:2] == ["d1", "create"]:
+            key = "create_d1"
+        elif argv[:2] == ["d1", "execute"]:
+            key = "execute"
+        elif argv[:3] == ["r2", "bucket", "list"]:
+            key = "list_r2"
+        elif argv[:3] == ["r2", "bucket", "create"]:
+            key = "create_r2"
+        else:
+            return None
+        failure = self.fail_on.get(key)
+        if failure is None:
+            return None
+        exit_code, stderr = failure
+        return setup.CliResult("", exit_code, stderr)
 
 
 class SetupRunTest(unittest.TestCase):
@@ -471,6 +574,7 @@ class MigrationRunnerTest(unittest.TestCase):
             r2_bucket_name=BUCKET_NAME,
             migrations_dir=migrations_dir,
             api_token_env="CLOUDFLARE_API_TOKEN",
+            transport="rest",
         )
         return setup.build_client(config, TOKEN, transport=transport)
 
@@ -570,6 +674,356 @@ class MigrationRunnerTest(unittest.TestCase):
         )
         for statement in skipped:
             self.assertNotIn(statement, log)
+
+
+class WranglerTransportTest(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+
+    def config_path(self, **overrides):
+        return write_config(self.tmpdir.name, **overrides)
+
+    def run_wrangler(self, fake, argv, environ=None):
+        return run_setup(
+            argv,
+            transport=None,
+            environ={} if environ is None else environ,
+            wrangler_runner=fake,
+        )
+
+    def test_unauthenticated_whoami_failure_stops_with_login_message(self):
+        fake = FakeWranglerCli(
+            setup.DemoTransport(), fail_on={"whoami": (1, "not logged in")}
+        )
+        code, out, err = self.run_wrangler(
+            fake,
+            ["--config", str(self.config_path()), "--transport", "wrangler"],
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("setup failed at step: authenticate", err)
+        self.assertIn("wrangler login", err)
+        self.assertNotIn("setup complete", out)
+        # Authentication is checked first; nothing else runs.
+        self.assertEqual(fake.calls, [["whoami"]])
+
+    def test_fresh_account_calls_in_order_and_cleans_temp_files(self):
+        fake = FakeWranglerCli(setup.DemoTransport())
+        created = []
+        real_mkstemp = setup.tempfile.mkstemp
+
+        def recording_mkstemp(*args, **kwargs):
+            fd, path = real_mkstemp(*args, **kwargs)
+            created.append(path)
+            return fd, path
+
+        setup.tempfile.mkstemp = recording_mkstemp
+        try:
+            code, out, err = self.run_wrangler(
+                fake,
+                ["--config", str(self.config_path()),
+                 "--transport", "wrangler"],
+            )
+        finally:
+            setup.tempfile.mkstemp = real_mkstemp
+        self.assertEqual(code, 0, err)
+        self.assertIn("created D1 database 'whatwasthatnow-db'", out)
+        self.assertIn("created R2 bucket 'whatwasthatnow-files'", out)
+        self.assertIn("setup complete", out)
+
+        def first_index(predicate):
+            return next(i for i, c in enumerate(fake.calls) if predicate(c))
+
+        whoami = first_index(lambda c: c == ["whoami"])
+        list_d1 = first_index(lambda c: c[:2] == ["d1", "list"])
+        create_d1 = first_index(lambda c: c[:2] == ["d1", "create"])
+        file_execute = first_index(lambda c: "--file" in c)
+        list_r2 = first_index(lambda c: c[:3] == ["r2", "bucket", "list"])
+        create_r2 = first_index(
+            lambda c: c[:3] == ["r2", "bucket", "create"]
+        )
+        self.assertLess(whoami, list_d1)
+        self.assertLess(list_d1, create_d1)
+        self.assertLess(create_d1, file_execute)
+        self.assertLess(file_execute, list_r2)
+        self.assertLess(list_r2, create_r2)
+        self.assertEqual(
+            sum(1 for c in fake.calls if "--file" in c),
+            len(list(MIGRATIONS_DIR.glob("*.sql"))),
+        )
+        self.assertEqual(
+            sum(1 for c in fake.calls if c[:2] == ["d1", "create"]), 1
+        )
+        self.assertEqual(
+            sum(1 for c in fake.calls
+                if c[:3] == ["r2", "bucket", "create"]),
+            1,
+        )
+        # Every migration temp file is removed, even on success.
+        migration_temps = [
+            path for path in created
+            if "whatwasthatnow-migration-" in str(path)
+        ]
+        self.assertGreater(len(migration_temps), 0)
+        for path in migration_temps:
+            self.assertFalse(Path(path).exists())
+
+    def test_second_run_repeats_no_create_or_migration(self):
+        transport = setup.DemoTransport()
+        config = str(self.config_path())
+        first = FakeWranglerCli(transport)
+        code1, _, _ = self.run_wrangler(
+            first, ["--config", config, "--transport", "wrangler"]
+        )
+        self.assertEqual(code1, 0)
+
+        second = FakeWranglerCli(transport)
+        code2, out2, err2 = self.run_wrangler(
+            second, ["--config", config, "--transport", "wrangler"]
+        )
+        self.assertEqual(code2, 0, err2)
+        self.assertIn("D1 database 'whatwasthatnow-db' already exists", out2)
+        self.assertIn("no migrations to apply (10 already applied)", out2)
+        self.assertIn("R2 bucket 'whatwasthatnow-files' already exists", out2)
+        self.assertIn("setup complete", out2)
+        self.assertEqual(
+            sum(1 for c in second.calls if c[:2] == ["d1", "create"]), 0
+        )
+        self.assertEqual(
+            sum(1 for c in second.calls
+                if c[:3] == ["r2", "bucket", "create"]),
+            0,
+        )
+        self.assertEqual(
+            sum(1 for c in second.calls if "--file" in c), 0
+        )
+
+    def test_half_provisioned_account_does_only_missing_work(self):
+        transport = setup.DemoTransport(
+            databases={"whatwasthatnow-db": "d1-9000"}, buckets=set()
+        )
+        partial_dir = Path(self.tmpdir.name) / "partial_migrations"
+        partial_dir.mkdir()
+        first_three = sorted(MIGRATIONS_DIR.glob("*.sql"))[:3]
+        for path in first_three:
+            (partial_dir / path.name).write_text(
+                path.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+        connection = transport.connection_for("d1-9000")
+
+        def execute(sql):
+            cursor = connection.execute(sql)
+            if cursor.description is None:
+                return []
+            columns = [column[0] for column in cursor.description]
+            return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+        preapplied = setup.MigrationRunner(partial_dir, execute).apply()
+        self.assertEqual(len(preapplied), 3)
+
+        fake = FakeWranglerCli(transport)
+        code, out, err = self.run_wrangler(
+            fake, ["--config", str(self.config_path()),
+                   "--transport", "wrangler"]
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("D1 database 'whatwasthatnow-db' already exists", out)
+        self.assertNotIn("applied migration 0001_create_source_file.sql", out)
+        self.assertIn("applied migration 0004_create_identifier.sql", out)
+        self.assertIn("created R2 bucket 'whatwasthatnow-files'", out)
+        self.assertEqual(
+            sum(1 for c in fake.calls if c[:2] == ["d1", "create"]), 0
+        )
+        self.assertEqual(
+            sum(1 for c in fake.calls
+                if c[:3] == ["r2", "bucket", "create"]),
+            1,
+        )
+        self.assertEqual(
+            sum(1 for c in fake.calls if "--file" in c),
+            len(list(MIGRATIONS_DIR.glob("*.sql"))) - 3,
+        )
+
+    def test_list_d1_failure_names_the_step(self):
+        fake = FakeWranglerCli(
+            setup.DemoTransport(), fail_on={"list_d1": (1, "listing boom")}
+        )
+        code, out, err = self.run_wrangler(
+            fake, ["--config", str(self.config_path()),
+                   "--transport", "wrangler"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("setup failed at step: list D1 databases", err)
+        self.assertIn("listing boom", err)
+        self.assertNotIn("setup complete", out)
+
+    def test_create_d1_failure_names_the_step(self):
+        fake = FakeWranglerCli(
+            setup.DemoTransport(), fail_on={"create_d1": (1, "create boom")}
+        )
+        code, out, err = self.run_wrangler(
+            fake, ["--config", str(self.config_path()),
+                   "--transport", "wrangler"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("setup failed at step: create D1 database", err)
+        self.assertIn("create boom", err)
+        self.assertNotIn("setup complete", out)
+        self.assertEqual(
+            sum(1 for c in fake.calls if c[:2] == ["d1", "execute"]), 0
+        )
+
+    def test_execute_failure_names_the_step(self):
+        fake = FakeWranglerCli(
+            setup.DemoTransport(), fail_on={"execute": (1, "execute boom")}
+        )
+        code, out, err = self.run_wrangler(
+            fake, ["--config", str(self.config_path()),
+                   "--transport", "wrangler"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("setup failed at step: apply migrations", err)
+        self.assertIn("execute boom", err)
+        self.assertNotIn("setup complete", out)
+
+    def test_list_r2_failure_names_the_step(self):
+        fake = FakeWranglerCli(
+            setup.DemoTransport(), fail_on={"list_r2": (1, "r2 list boom")}
+        )
+        code, out, err = self.run_wrangler(
+            fake, ["--config", str(self.config_path()),
+                   "--transport", "wrangler"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("setup failed at step: list R2 buckets", err)
+        self.assertIn("r2 list boom", err)
+        self.assertNotIn("setup complete", out)
+
+    def test_create_r2_failure_names_the_step(self):
+        fake = FakeWranglerCli(
+            setup.DemoTransport(),
+            fail_on={"create_r2": (1, "r2 create boom")},
+        )
+        code, out, err = self.run_wrangler(
+            fake, ["--config", str(self.config_path()),
+                   "--transport", "wrangler"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("setup failed at step: create R2 bucket", err)
+        self.assertIn("r2 create boom", err)
+        self.assertNotIn("setup complete", out)
+
+    def test_dry_run_issues_no_mutating_command(self):
+        fake = FakeWranglerCli(setup.DemoTransport())
+        code, out, err = self.run_wrangler(
+            fake,
+            ["--config", str(self.config_path()), "--dry-run",
+             "--transport", "wrangler"],
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("would create D1 database 'whatwasthatnow-db'", out)
+        self.assertIn("would create R2 bucket 'whatwasthatnow-files'", out)
+        self.assertIn("dry run: no changes made", out)
+        mutating = [
+            c for c in fake.calls
+            if c[:2] == ["d1", "create"]
+            or c[:3] == ["r2", "bucket", "create"]
+            or "--file" in c
+        ]
+        self.assertEqual(mutating, [])
+
+    def test_rest_and_wrangler_report_identical_outcomes(self):
+        config = str(self.config_path())
+
+        rest_transport = setup.DemoTransport()
+        code1, out1, err1 = run_setup(
+            ["--config", config], transport=rest_transport
+        )
+
+        wrangler_fake = FakeWranglerCli(setup.DemoTransport())
+        code2, out2, err2 = self.run_wrangler(
+            wrangler_fake,
+            ["--config", config, "--transport", "wrangler"],
+        )
+        self.assertEqual(code1, 0, err1)
+        self.assertEqual(code2, 0, err2)
+        self.assertEqual(out1, out2)
+
+    def test_blank_account_id_derives_from_whoami(self):
+        fake = FakeWranglerCli(setup.DemoTransport(), account_id="a" * 32)
+        code, out, err = self.run_wrangler(
+            fake,
+            ["--config", str(self.config_path(account_id="")),
+             "--transport", "wrangler"],
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("setup complete", out)
+        self.assertIn(["whoami", "--json"], fake.calls)
+
+    def test_configured_account_id_wins_over_whoami(self):
+        fake = FakeWranglerCli(setup.DemoTransport(), account_id="a" * 32)
+        code, out, err = self.run_wrangler(
+            fake,
+            ["--config", str(self.config_path()),
+             "--transport", "wrangler"],
+        )
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(["whoami", "--json"], fake.calls)
+
+    def test_multiple_accounts_requires_config_account_id(self):
+        fake = FakeWranglerCli(
+            setup.DemoTransport(),
+            accounts=[
+                {"name": "One", "id": "1" * 32},
+                {"name": "Two", "id": "2" * 32},
+            ],
+        )
+        client = setup.WranglerClient("", runner=fake)
+        with self.assertRaises(setup.SetupError) as ctx:
+            client.authenticate()
+        self.assertIn("more than one account", str(ctx.exception))
+
+    def test_whoami_without_account_id_fails_clearly(self):
+        fake = FakeWranglerCli(setup.DemoTransport(), accounts=[])
+        client = setup.WranglerClient("", runner=fake)
+        with self.assertRaises(setup.SetupError) as ctx:
+            client.authenticate()
+        self.assertIn("could not find an account id", str(ctx.exception))
+
+    def test_config_transport_wrangler_is_used_without_flag(self):
+        fake = FakeWranglerCli(setup.DemoTransport())
+        path = self.config_path()
+        path.write_text(
+            path.read_text(encoding="utf-8") + "transport = wrangler\n",
+            encoding="utf-8",
+        )
+        code, out, err = self.run_wrangler(fake, ["--config", str(path)])
+        self.assertEqual(code, 0, err)
+        self.assertIn("setup complete", out)
+
+    def test_transport_flag_overrides_config(self):
+        path = self.config_path()
+        path.write_text(
+            path.read_text(encoding="utf-8") + "transport = wrangler\n",
+            encoding="utf-8",
+        )
+        code, out, err = run_setup(
+            ["--config", str(path), "--transport", "rest"],
+            transport=setup.DemoTransport(),
+            environ={},
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("missing credentials", err)
+
+    def test_malformed_transport_fails_clearly(self):
+        path = self.config_path()
+        path.write_text(
+            path.read_text(encoding="utf-8") + "transport = spaceship\n",
+            encoding="utf-8",
+        )
+        with self.assertRaises(setup.ConfigError) as ctx:
+            setup.load_config(path)
+        self.assertIn("malformed transport", str(ctx.exception))
 
 
 if __name__ == "__main__":
