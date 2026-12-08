@@ -1,11 +1,11 @@
 # Database migrations
 
 Numbered, forward-only SQL migrations for Cloudflare D1 (SQLite with FTS5).
-Each file is one logical change. A migration runner applies each file once and
-records its version; it never re-runs a recorded file and never drops and
-recreates an existing table. The P2 tables below are created by this phase;
-tables for later phases (person, statement, note, ...) arrive in their own
-migrations later.
+Each file is one logical change. The runner in `scripts/setup.py` applies each
+file once and records its version in a `schema_migrations` table; it never
+re-runs a recorded file and never drops and recreates an existing table. The
+P2 tables below are created by this phase; tables for later phases (person,
+statement, note, ...) arrive in their own migrations later.
 
 ## Migrations
 

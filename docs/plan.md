@@ -151,7 +151,7 @@ Repository layout
 • db/: SQL migrations
 • data/sample/: invented documents and answer key
 • docs/: this plan and the setup guide
-• scripts/: repository tooling, including the test runner, the dependency license listing and the invented-sample generator
+• scripts/: repository tooling, including the test runner, the dependency license listing, the invented-sample generator and the database and storage setup script
 • AGENTS.md: short instructions pointing agents to section 0
 
 6. Phases

@@ -42,6 +42,8 @@ IGNORED_PATHS = [
     ("id_rsa.key", "*.key"),
     (".dev.vars", ".dev.vars"),
     (".dev.vars.local", ".dev.vars.*"),
+    # The filled-in setup configuration is local; the example stays visible.
+    ("config/setup.conf", "config/setup.conf"),
     # Local worker runtime and database state.
     (
         ".wrangler/state/v3/d1/miniflare-D1DatabaseObject/db.sqlite",
@@ -73,6 +75,7 @@ IGNORED_PATHS = [
 NOT_IGNORED_PATHS = [
     "data/sample/invented-email.pdf",
     ".env.example",
+    "config/setup.example.conf",
 ]
 
 

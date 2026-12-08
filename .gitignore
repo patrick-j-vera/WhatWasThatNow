@@ -10,6 +10,11 @@ cleared/
 .dev.vars
 .dev.vars.*
 
+# The real setup configuration (the API token stays in the environment; this
+# file is ignored so a filled-in copy can never reach Git). The committed
+# config/setup.example.conf stays visible.
+config/setup.conf
+
 # Local worker runtime and database state (may hold imported cleared-folder text).
 .wrangler/
 *.sqlite
