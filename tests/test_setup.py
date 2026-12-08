@@ -7,12 +7,14 @@ connection, and each test's fake state is independent, so the tests are
 isolated and order-free.
 """
 
+import contextlib
 import importlib.util
 import json
 import tempfile
 import unittest
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = REPO_ROOT / "db" / "migrations"
@@ -117,14 +119,13 @@ class FakeWranglerCli:
     BASE = "https://api.cloudflare.com/client/v4"
 
     def __init__(self, transport, account_id=VALID_ACCOUNT_ID, fail_on=None,
-                 accounts=None, r2_list_page_size=None):
+                 accounts=None):
         self.transport = transport
         self.account_id = account_id
         self.fail_on = dict(fail_on or {})
         self.accounts = accounts if accounts is not None else [
             {"name": "WhatWasThatNow", "id": account_id}
         ]
-        self.r2_list_page_size = r2_list_page_size
         self.calls = []
         self.rest = setup.cloudflare.CloudflareClient(
             account_id, "", transport=transport
@@ -170,15 +171,6 @@ class FakeWranglerCli:
                 0,
                 "",
             )
-        if argv[:3] == ["r2", "bucket", "list"]:
-            names = sorted(self.rest.list_r2_buckets())
-            if self.r2_list_page_size is not None:
-                names = names[:self.r2_list_page_size]
-            lines = []
-            for name in names:
-                lines.append(f"name:         {name}")
-                lines.append("creation_date: 2026-01-01T00:00:00Z")
-            return setup.CliResult("\n\n".join(lines), 0, "")
         if argv[:3] == ["r2", "bucket", "info"]:
             name = argv[3]
             if name not in self.rest.list_r2_buckets():
@@ -209,8 +201,6 @@ class FakeWranglerCli:
             key = "create_d1"
         elif argv[:2] == ["d1", "execute"]:
             key = "execute"
-        elif argv[:3] == ["r2", "bucket", "list"]:
-            key = "list_r2"
         elif argv[:3] == ["r2", "bucket", "info"]:
             key = "info_r2"
         elif argv[:3] == ["r2", "bucket", "create"]:
@@ -953,13 +943,13 @@ class WranglerTransportTest(unittest.TestCase):
         self.assertIn("r2 info boom", err)
         self.assertNotIn("setup complete", out)
 
-    def test_bucket_info_finds_bucket_missing_from_listing_page(self):
+    def test_bucket_info_probe_finds_existing_bucket(self):
         buckets = {f"unrelated-bucket-{index:03d}" for index in range(120)}
         buckets.add(BUCKET_NAME)
         transport = setup.DemoTransport(
             databases={DATABASE_NAME: "d1-target"}, buckets=buckets
         )
-        fake = FakeWranglerCli(transport, r2_list_page_size=5)
+        fake = FakeWranglerCli(transport)
         code, out, err = self.run_wrangler(
             fake, ["--config", str(self.config_path()),
                    "--transport", "wrangler"]
@@ -1129,6 +1119,41 @@ class WranglerTransportTest(unittest.TestCase):
         with self.assertRaises(setup.SetupError) as ctx:
             client.authenticate()
         self.assertIn("more than one account", str(ctx.exception))
+
+    def test_default_runner_strips_cloudflare_credentials_from_child_env(self):
+        client = setup.WranglerClient(VALID_ACCOUNT_ID)
+        captured = {}
+
+        class Completed:
+            stdout = "[]"
+            stderr = ""
+            returncode = 0
+
+        def fake_run(argv, **kwargs):
+            captured["argv"] = argv
+            captured["env"] = kwargs["env"]
+            return Completed()
+
+        scrubbed = {
+            "CLOUDFLARE_API_TOKEN": "stale-token",
+            "CLOUDFLARE_API_KEY": "stale-key",
+            "CLOUDFLARE_API_USER_SERVICE_KEY": "stale-service-key",
+            "CLOUDFLARE_EMAIL": "owner@example.com",
+            "CLOUDFLARE_ACCOUNT_ID": "f" * 32,
+        }
+        err = StringIO()
+        with mock.patch.dict(setup.os.environ, scrubbed):
+            with mock.patch.object(setup.subprocess, "run", fake_run):
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(client.list_d1_databases(), [])
+
+        child_env = captured["env"]
+        for name in scrubbed:
+            if name != "CLOUDFLARE_ACCOUNT_ID":
+                self.assertNotIn(name, child_env)
+        self.assertEqual(child_env["CLOUDFLARE_ACCOUNT_ID"], VALID_ACCOUNT_ID)
+        for name in scrubbed:
+            self.assertIn(name, err.getvalue())
 
     def test_whoami_without_accounts_asks_for_login(self):
         fake = FakeWranglerCli(setup.DemoTransport(), accounts=[])

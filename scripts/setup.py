@@ -15,7 +15,9 @@ config file's ``transport`` key or the ``--transport`` flag:
 * ``rest`` (the default) reads an API token from the environment variable
   named by the config, never from the config file.
 * ``wrangler`` uses the owner's ``wrangler login`` session by driving the
-  wrangler CLI, and reads no API token at all.
+  wrangler CLI, and reads no API token at all. It removes Cloudflare
+  credential variables from the child environment so that a token exported
+  for the REST transport cannot silently override the login session.
 
 A filled-in config can stay out of Git while the example remains committed.
 The script is standard library only (Python 3). The REST transport talks
@@ -53,6 +55,17 @@ import cloudflare  # noqa: E402  (local module, added to sys.path above)
 
 DEFAULT_API_TOKEN_ENV = "CLOUDFLARE_API_TOKEN"
 DEFAULT_MIGRATIONS_DIR = _SCRIPTS_DIR.parent / "db" / "migrations"
+
+# Credential variables that would otherwise make wrangler ignore the stored
+# ``wrangler login`` session. The wrangler transport removes them so the
+# selected authentication path is the only one in play.
+WRANGLER_SCRUBBED_ENV = (
+    "CLOUDFLARE_API_TOKEN",
+    "CLOUDFLARE_API_KEY",
+    "CLOUDFLARE_API_USER_SERVICE_KEY",
+    "CLOUDFLARE_EMAIL",
+    "CLOUDFLARE_ACCOUNT_ID",
+)
 
 # Suffixes of FTS5 shadow tables (passage_fts_data, passage_fts_idx, ...),
 # excluded from the reported table list because they are implementation
@@ -557,22 +570,6 @@ def _parse_d1_execute_rows(stdout, step="apply migrations"):
     return rows
 
 
-def _parse_r2_bucket_list(stdout):
-    """Parse ``wrangler r2 bucket list`` output into bucket names.
-
-    Wrangler has no ``--json`` flag for this command, so the names are read
-    from the labelled ``name:`` lines of the human-readable listing.
-    """
-    names = []
-    for line in stdout.splitlines():
-        plain = _strip_ansi(line).strip()
-        if plain.startswith("name:"):
-            value = plain[len("name:"):].strip()
-            if value:
-                names.append(value)
-    return names
-
-
 def _display_argv(argv):
     """Render argv for an error message without echoing SQL or secrets."""
     display = []
@@ -642,9 +639,20 @@ class WranglerClient:
     def __init__(self, account_id="", runner=None):
         self.account_id = account_id
         self.runner = runner if runner is not None else self._default_runner
+        self._env_warned = False
 
     def _default_runner(self, argv):
         env = dict(os.environ)
+        ignored = [name for name in WRANGLER_SCRUBBED_ENV if name in env]
+        for name in ignored:
+            del env[name]
+        if ignored and not self._env_warned:
+            self._env_warned = True
+            print(
+                "warning: ignoring " + ", ".join(ignored) + " for the "
+                "wrangler transport; using the 'wrangler login' session",
+                file=sys.stderr,
+            )
         if self.account_id:
             env["CLOUDFLARE_ACCOUNT_ID"] = self.account_id
         completed = subprocess.run(
@@ -760,10 +768,6 @@ class WranglerClient:
                 os.remove(path)
             except OSError:
                 pass
-
-    def list_r2_buckets(self):
-        result = self._run(["r2", "bucket", "list"], "list R2 buckets")
-        return _parse_r2_bucket_list(result.stdout)
 
     def r2_bucket_exists(self, name):
         argv = ["r2", "bucket", "info", name, "--json"]

@@ -41,16 +41,26 @@ Pick one authentication path.
    configured `account_id` must match one of the accounts `wrangler whoami`
    reports. The first run creates the database and bucket and applies the
    migrations; the second run reports that everything already exists.
+   Cloudflare credential variables such as `CLOUDFLARE_API_TOKEN` are removed
+   from the wrangler child environment (with a warning) so the login session
+   is the only credential source.
 
 ### With an API token
 
-1. Put the token in your environment (never in the config file):
+1. Put the real account ID in `config/setup.conf` (the REST transport
+   requires it; the example file leaves it blank):
+
+   ```sh
+   account_id = your-32-character-account-id
+   ```
+
+2. Put the token in your environment (never in the config file):
 
    ```sh
    export CLOUDFLARE_API_TOKEN=...
    ```
 
-2. Run the setup script with the REST transport (the default) twice, to
+3. Run the setup script with the REST transport (the default) twice, to
    confirm the second run is a safe no-op:
 
    ```sh
