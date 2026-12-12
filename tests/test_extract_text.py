@@ -350,6 +350,56 @@ def test_blank_body_with_attachment_is_marked_empty(tmp_path):
     assert message.is_empty is True
 
 
+def test_forwarded_message_attachment_is_not_the_body(tmp_path):
+    path = tmp_path / "forwarded.eml"
+    _write(
+        path,
+        b"From: Priya Nandakumar <priya.nandakumar@example.com>\n"
+        b"To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>\n"
+        b"Subject: Forwarded only\n"
+        b"MIME-Version: 1.0\n"
+        b"Content-Type: multipart/mixed; boundary=mix\n"
+        b"\n"
+        b"--mix\n"
+        b"Content-Type: text/plain; charset=utf-8\n"
+        b"\n"
+        b"   \n"
+        b"--mix\n"
+        b"Content-Type: message/rfc822\n"
+        b"Content-Disposition: attachment; filename=earlier.eml\n"
+        b"\n"
+        b"From: a@example.com\n"
+        b"To: b@example.com\n"
+        b"Subject: forwarded only\n"
+        b"\n"
+        b"FORWARDED INNER BODY SECRET\n"
+        b"--mix--\n",
+    )
+
+    message = extract_text.extract_file(path).messages[0]
+
+    assert "FORWARDED INNER BODY SECRET" not in message.text
+    assert message.is_empty is True
+
+
+def test_unknown_charset_still_yields_the_body(tmp_path):
+    path = tmp_path / "unknown-charset.eml"
+    _write(
+        path,
+        b"From: Priya Nandakumar <priya.nandakumar@example.com>\n"
+        b"To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>\n"
+        b"Subject: Unknown charset\n"
+        b"Content-Type: text/plain; charset=unknown-8bit\n"
+        b"\n"
+        b"Quarterly review notes.\n",
+    )
+
+    message = extract_text.extract_file(path).messages[0]
+
+    assert "Quarterly review notes." in message.text
+    assert message.is_empty is False
+
+
 def test_mbox_extracts_each_message(tmp_path):
     path = tmp_path / "thread.mbox"
     _write(path, MBOX_BYTES)

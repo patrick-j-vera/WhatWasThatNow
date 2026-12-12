@@ -264,7 +264,11 @@ def _decode_part_payload(part) -> str:
     if isinstance(payload, str):
         return _normalize_newlines(payload)
     charset = part.get_content_charset() or "utf-8"
-    return _normalize_newlines(payload.decode(charset, errors="replace"))
+    try:
+        decoded = payload.decode(charset, errors="replace")
+    except LookupError:
+        decoded = payload.decode("utf-8", errors="replace")
+    return _normalize_newlines(decoded)
 
 
 def _is_attachment(part) -> bool:
@@ -273,6 +277,27 @@ def _is_attachment(part) -> bool:
         part.get_content_disposition() == "attachment"
         or part.get_filename() is not None
     )
+
+
+def _iter_inline_parts(part):
+    """Yield the inline (non-attachment, non-message) parts of ``part``.
+
+    Recursion stops at an attachment so the inner body of an attached
+    forwarded ``message/rfc822`` never leaks into the outer message body.
+    """
+    if not part.is_multipart():
+        yield part
+        return
+    payload = part.get_payload()
+    if not isinstance(payload, list):
+        return
+    for child in payload:
+        if _is_attachment(child):
+            continue
+        if child.get_content_type().lower().startswith("message/"):
+            continue
+        yield child
+        yield from _iter_inline_parts(child)
 
 
 def _message_body_text(message) -> str:
@@ -286,8 +311,8 @@ def _message_body_text(message) -> str:
     guessed for it.
     """
     for content_type in ("text/plain", "text/html"):
-        for part in message.walk():
-            if part.is_multipart() or _is_attachment(part):
+        for part in _iter_inline_parts(message):
+            if part.is_multipart():
                 continue
             if part.get_content_type().lower() != content_type:
                 continue
