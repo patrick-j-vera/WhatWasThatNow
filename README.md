@@ -107,11 +107,15 @@ python3 ingest/extract_text.py --cleared-folder cleared
 
 The folder defaults to the repository's `cleared/` folder. It prints one JSON
 object per file; each PDF page's `needs_ocr` flag is true when the page has no
-text layer (for example a scanned page), so those pages are passed to P4's OCR
-step instead of being guessed here. The originals are never modified, symbolic
-links are skipped, and a file that cannot be extracted (unreadable, unsupported
-type, or malformed) is reported on standard error with a non-zero status while
-the remaining files are still extracted.
+text layer or only a short stamp or header overlay (for example a scanned page),
+so those pages are passed to P4's OCR step instead of being guessed here. Email
+headers are decoded, duplicate recipient headers are kept, and an HTML-only body
+is converted to plain text; an empty message is marked `is_empty`. The originals
+are never modified and symbolic links are skipped. Files with a type this step
+does not extract (anything other than PDF, `.eml` and `.mbox`) are reported as
+skipped without failing the run. A supported file that cannot be extracted
+(unreadable or malformed) is reported on standard error with a non-zero status,
+while the remaining files are still extracted.
 
 ## Checks
 

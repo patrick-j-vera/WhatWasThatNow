@@ -5,11 +5,12 @@ PDFs, for example an email exported to PDF) and email files (RFC 5322 ``.eml``
 messages and ``.mbox`` containers). This module reads each file strictly
 read-only (RULE-1) and extracts its text:
 
-* Digital PDFs are read page by page with ``pypdfium2``. A page whose PDF has
-  no text layer yields empty text and is reported as ``needs_ocr`` so P4 can
-  OCR it; this module never guesses the words on an image-only page.
+* Digital PDFs are read page by page with ``pypdfium2``. A page with no text
+  layer, or only a machine-readable stamp, yields its text and is reported as
+  ``needs_ocr`` so P4 can OCR it; this module never guesses the words on an
+  image-only page.
 * ``.eml`` files are parsed with the standard ``email`` module into one
-  message.
+  message, with headers decoded and HTML bodies converted to plain text.
 * ``.mbox`` files are parsed with the standard ``mailbox`` module into one
   message per entry.
 
@@ -24,11 +25,13 @@ from __future__ import annotations
 
 import argparse
 import email
+import email.policy
 import json
 import mailbox
 import os
 import sys
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pypdfium2 as pdfium
@@ -36,9 +39,23 @@ import pypdfium2 as pdfium
 PDF_SUFFIX = ".pdf"
 EML_SUFFIX = ".eml"
 MBOX_SUFFIX = ".mbox"
+SUPPORTED_SUFFIXES = (PDF_SUFFIX, EML_SUFFIX, MBOX_SUFFIX)
+
+# A page whose text layer is shorter than this is treated as a scan carrying
+# only a stamp or header overlay, not as a digital page.
+_MIN_TEXT_LAYER_CHARS = 20
 
 # Headers kept in extracted email text; P4-T2 later turns these into fields.
-_EMAIL_HEADERS = ("From", "To", "Cc", "Subject", "Date")
+_EMAIL_HEADERS = (
+    "From",
+    "To",
+    "Cc",
+    "Bcc",
+    "Reply-To",
+    "Subject",
+    "Date",
+    "Message-ID",
+)
 
 
 @dataclass(frozen=True)
@@ -47,7 +64,7 @@ class PageText:
 
     page_number: int  # 1-based page number within the PDF
     text: str
-    needs_ocr: bool  # True when the page has no text layer (P4 will OCR it)
+    needs_ocr: bool  # True when the page has no usable text layer (P4 will OCR it)
 
 
 @dataclass(frozen=True)
@@ -56,6 +73,7 @@ class MessageText:
 
     message_index: int  # 1-based position within the file
     text: str
+    is_empty: bool  # True when the message produced no extractable text
 
 
 @dataclass(frozen=True)
@@ -76,6 +94,14 @@ class ExtractionFailure:
     error: str
 
 
+@dataclass(frozen=True)
+class ExtractionSkip:
+    """One file deliberately skipped because P3-T2 does not extract its type."""
+
+    relative_path: str
+    reason: str
+
+
 def _normalize_newlines(text: str) -> str:
     """Return ``text`` with every line ending normalized to ``\\n``.
 
@@ -91,6 +117,14 @@ def _relative_path(path: Path, folder: Path) -> str:
     return path.relative_to(folder).as_posix()
 
 
+def _unsupported_reason(suffix: str) -> str:
+    """Return the reason a file type is skipped rather than extracted."""
+    return (
+        f"unsupported file type: {suffix or '(no suffix)'} "
+        f"(P3-T2 extracts {PDF_SUFFIX}, {EML_SUFFIX} and {MBOX_SUFFIX} files)"
+    )
+
+
 def default_cleared_folder() -> Path:
     """Return the repo's default cleared folder (the gitignored ``cleared/``)."""
     return Path(__file__).resolve().parent.parent / "cleared"
@@ -101,8 +135,8 @@ def extract_pdf(data: bytes) -> tuple[PageText, ...]:
 
     ``data`` is the complete PDF bytes, so the caller opens the original
     read-only and the PDF reader never touches the file on disk. Each page is
-    returned in order. A page with no extractable text is marked
-    ``needs_ocr`` rather than given guessed text.
+    returned in order. A page with no text layer, or with too little text to
+    be a digital page, is marked ``needs_ocr`` rather than given guessed text.
     """
     pdf = pdfium.PdfDocument(data)
     try:
@@ -121,12 +155,105 @@ def extract_pdf(data: bytes) -> tuple[PageText, ...]:
                 PageText(
                     page_number=page_number,
                     text=text,
-                    needs_ocr=not text.strip(),
+                    needs_ocr=sum(
+                        1 for character in text if not character.isspace()
+                    )
+                    < _MIN_TEXT_LAYER_CHARS,
                 )
             )
         return tuple(pages)
     finally:
         pdf.close()
+
+
+class _HTMLTextExtractor(HTMLParser):
+    """Collect visible text from an HTML body, dropping markup and scripts."""
+
+    _BLOCK_TAGS = frozenset(
+        {
+            "address",
+            "article",
+            "blockquote",
+            "div",
+            "dl",
+            "dt",
+            "dd",
+            "fieldset",
+            "figcaption",
+            "figure",
+            "footer",
+            "form",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "header",
+            "hr",
+            "li",
+            "main",
+            "nav",
+            "ol",
+            "p",
+            "pre",
+            "section",
+            "table",
+            "tbody",
+            "td",
+            "tfoot",
+            "th",
+            "thead",
+            "tr",
+            "ul",
+        }
+    )
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._chunks: list[str] = []
+        self._ignored_depth = 0
+
+    def handle_starttag(self, tag, attrs) -> None:
+        tag = tag.lower()
+        if tag in ("script", "style"):
+            self._ignored_depth += 1
+        elif tag == "br":
+            self._chunks.append("\n")
+        elif tag in self._BLOCK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_startendtag(self, tag, attrs) -> None:
+        if tag.lower() == "br":
+            self._chunks.append("\n")
+        elif tag.lower() in self._BLOCK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_endtag(self, tag) -> None:
+        tag = tag.lower()
+        if tag in ("script", "style"):
+            if self._ignored_depth:
+                self._ignored_depth -= 1
+        elif tag in self._BLOCK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_data(self, data) -> None:
+        if not self._ignored_depth:
+            self._chunks.append(data)
+
+    def text(self) -> str:
+        """Return the visible text with block boundaries as line breaks."""
+        text = _normalize_newlines("".join(self._chunks))
+        lines = (line.strip() for line in text.splitlines())
+        return "\n".join(line for line in lines if line)
+
+
+def _html_to_text(markup: str) -> str:
+    """Convert an HTML email body to plain text without its markup."""
+    parser = _HTMLTextExtractor()
+    parser.feed(markup)
+    parser.close()
+    return parser.text()
 
 
 def _decode_part_payload(part) -> str:
@@ -141,16 +268,21 @@ def _decode_part_payload(part) -> str:
 
 
 def _message_body_text(message) -> str:
-    """Return the first text/plain (else text/html) body of an email message.
+    """Return the first text/plain (else text/html) body as plain text.
 
-    A message with no text part returns ``""``; nothing is guessed for it.
+    An HTML-only body is converted to plain text so later quotes and search
+    never carry markup. A message with no text part returns ``""``; nothing
+    is guessed for it.
     """
     for content_type in ("text/plain", "text/html"):
         for part in message.walk():
             if part.is_multipart():
                 continue
             if part.get_content_type().lower() == content_type:
-                return _decode_part_payload(part)
+                text = _decode_part_payload(part)
+                if content_type == "text/html":
+                    return _html_to_text(text)
+                return text
     return ""
 
 
@@ -158,9 +290,9 @@ def _message_text(message) -> str:
     """Render one email message as header lines followed by its body text."""
     lines: list[str] = []
     for header in _EMAIL_HEADERS:
-        value = message.get(header)
-        if value is not None:
-            lines.append(f"{header}: {value}")
+        for value in message.get_all(header, []):
+            if value is not None:
+                lines.append(f"{header}: {value}")
     body = _message_body_text(message)
     if body:
         if lines:
@@ -169,10 +301,28 @@ def _message_text(message) -> str:
     return "\n".join(lines)
 
 
+def _message_text_entry(message_index: int, message) -> MessageText:
+    text = _message_text(message)
+    return MessageText(
+        message_index=message_index,
+        text=text,
+        is_empty=not text.strip(),
+    )
+
+
+def _parse_message(data: bytes):
+    """Parse RFC 5322 bytes with the modern policy so headers are decoded."""
+    return email.message_from_bytes(data, policy=email.policy.default)
+
+
+def _mbox_message_factory(file):
+    """Parse one mbox entry with the same policy as ``.eml`` files."""
+    return _parse_message(file.read())
+
+
 def extract_eml(data: bytes) -> tuple[MessageText, ...]:
     """Extract the single message inside an in-memory ``.eml`` file."""
-    message = email.message_from_bytes(data)
-    return (MessageText(message_index=1, text=_message_text(message)),)
+    return (_message_text_entry(1, _parse_message(data)),)
 
 
 def extract_mbox(path: Path) -> tuple[MessageText, ...]:
@@ -181,14 +331,14 @@ def extract_mbox(path: Path) -> tuple[MessageText, ...]:
     The mailbox is opened for reading only and only iterated, never flushed, so
     the original is not modified.
     """
-    box = mailbox.mbox(str(path), create=False)
+    box = mailbox.mbox(
+        str(path), factory=_mbox_message_factory, create=False
+    )
     try:
-        messages: list[MessageText] = []
-        for index, message in enumerate(box, start=1):
-            messages.append(
-                MessageText(message_index=index, text=_message_text(message))
-            )
-        return tuple(messages)
+        return tuple(
+            _message_text_entry(index, message)
+            for index, message in enumerate(box, start=1)
+        )
     finally:
         box.close()
 
@@ -203,20 +353,33 @@ def extract_file(path: Path, relative_path: str | None = None) -> FileExtraction
     rel = relative_path if relative_path is not None else path.as_posix()
     suffix = path.suffix.lower()
     if suffix == PDF_SUFFIX:
-        return FileExtraction(relative_path=rel, format="pdf", pages=extract_pdf(path.read_bytes()))
+        return FileExtraction(
+            relative_path=rel,
+            format="pdf",
+            pages=extract_pdf(path.read_bytes()),
+        )
     if suffix == EML_SUFFIX:
-        return FileExtraction(relative_path=rel, format="eml", messages=extract_eml(path.read_bytes()))
+        return FileExtraction(
+            relative_path=rel,
+            format="eml",
+            messages=extract_eml(path.read_bytes()),
+        )
     if suffix == MBOX_SUFFIX:
-        return FileExtraction(relative_path=rel, format="mbox", messages=extract_mbox(path))
-    raise ValueError(
-        f"unsupported file type: {suffix or '(no suffix)'} "
-        f"(P3-T2 extracts {PDF_SUFFIX}, {EML_SUFFIX} and {MBOX_SUFFIX} files)"
-    )
+        return FileExtraction(
+            relative_path=rel,
+            format="mbox",
+            messages=extract_mbox(path),
+        )
+    raise ValueError(_unsupported_reason(suffix))
 
 
 def extract_folder_with_errors(
     cleared_folder: str | Path,
-) -> tuple[list[FileExtraction], list[ExtractionFailure]]:
+) -> tuple[
+    list[FileExtraction],
+    list[ExtractionFailure],
+    list[ExtractionSkip],
+]:
     """Extract text from every supported file inside ``cleared_folder``.
 
     Only paths under the configured folder are ever opened. Symbolic links are
@@ -224,10 +387,12 @@ def extract_folder_with_errors(
     Results are returned in deterministic, lexicographic order by the
     folder-relative path.
 
-    A file that cannot be extracted (unreadable, unsupported type, malformed)
-    is collected as an ``ExtractionFailure`` and the rest of the folder is
-    still processed, so one bad file never discards the work for every other
-    file. The folder and the files it contains are never modified.
+    A file whose type P3-T2 does not handle is collected as an
+    ``ExtractionSkip`` and does not count as an error. A supported file that
+    cannot be extracted (unreadable or malformed) is collected as an
+    ``ExtractionFailure``; either way the rest of the folder is still
+    processed, so one bad file never discards the work for every other file.
+    The folder and the files it contains are never modified.
 
     Raises ``NotADirectoryError`` when ``cleared_folder`` is missing or is not
     a directory, so a configuration mistake is never mistaken for an empty
@@ -240,6 +405,7 @@ def extract_folder_with_errors(
         )
     results: list[FileExtraction] = []
     failures: list[ExtractionFailure] = []
+    skipped: list[ExtractionSkip] = []
     pending = [folder]
     while pending:
         directory = pending.pop()
@@ -266,6 +432,15 @@ def extract_folder_with_errors(
                 if not entry.is_file(follow_symlinks=False):
                     continue
                 relative_path = _relative_path(path, folder)
+                suffix = path.suffix.lower()
+                if suffix not in SUPPORTED_SUFFIXES:
+                    skipped.append(
+                        ExtractionSkip(
+                            relative_path=relative_path,
+                            reason=_unsupported_reason(suffix),
+                        )
+                    )
+                    continue
                 try:
                     results.append(extract_file(path, relative_path))
                 except Exception as exc:  # noqa: BLE001 - report and continue
@@ -282,16 +457,17 @@ def extract_folder_with_errors(
         pending.extend(subdirectories)
     results.sort(key=lambda result: result.relative_path)
     failures.sort(key=lambda failure: failure.relative_path)
-    return results, failures
+    skipped.sort(key=lambda skip: skip.relative_path)
+    return results, failures, skipped
 
 
 def extract_folder(cleared_folder: str | Path) -> list[FileExtraction]:
     """Extract text from every supported file inside ``cleared_folder``.
 
     Returns only the successful extractions. Use
-    ``extract_folder_with_errors`` when the failed files matter.
+    ``extract_folder_with_errors`` when skipped or failed files matter.
     """
-    results, _ = extract_folder_with_errors(cleared_folder)
+    results, _, _ = extract_folder_with_errors(cleared_folder)
     return results
 
 
@@ -312,7 +488,11 @@ def _extraction_to_dict(extraction: FileExtraction) -> dict:
         ]
     if extraction.messages:
         data["messages"] = [
-            {"message_index": message.message_index, "text": message.text}
+            {
+                "message_index": message.message_index,
+                "text": message.text,
+                "is_empty": message.is_empty,
+            }
             for message in extraction.messages
         ]
     return data
@@ -331,12 +511,19 @@ def main(argv=None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        results, failures = extract_folder_with_errors(args.cleared_folder)
+        results, failures, skipped = extract_folder_with_errors(
+            args.cleared_folder
+        )
     except NotADirectoryError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     for result in results:
         print(json.dumps(_extraction_to_dict(result), sort_keys=True))
+    for skip in skipped:
+        print(
+            f"skipped: {skip.relative_path}: {skip.reason}",
+            file=sys.stderr,
+        )
     for failure in failures:
         print(
             f"warning: could not extract {failure.relative_path}: {failure.error}",

@@ -36,6 +36,41 @@ def _snapshot(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def _single_page_text_pdf(text: str) -> bytes:
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET\n".encode("ascii")
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [5 0 R] /Count 1 >>",
+        3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        4: (
+            f"<< /Length {len(stream)} >>\nstream\n".encode("ascii")
+            + stream
+            + b"endstream"
+        ),
+        5: (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>"
+        ),
+    }
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for number in sorted(objects):
+        offsets[number] = len(out)
+        out += f"{number} 0 obj\n".encode("ascii")
+        out += objects[number]
+        out += b"\nendobj\n"
+    xref_position = len(out)
+    out += f"xref\n0 {max(objects) + 1}\n".encode("ascii")
+    out += b"0000000000 65535 f \n"
+    for number in range(1, max(objects) + 1):
+        out += f"{offsets[number]:010d} 00000 n \n".encode("ascii")
+    out += (
+        f"trailer\n<< /Size {max(objects) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref_position}\n%%EOF\n"
+    ).encode("ascii")
+    return bytes(out)
+
+
 EML_BYTES = (
     b"From: Priya Nandakumar <priya.nandakumar@example.com>\n"
     b"To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>\n"
@@ -45,6 +80,31 @@ EML_BYTES = (
     b"\n"
     b"The launch readiness review is scheduled for Friday.\n"
     b"Please bring the battery test results.\n"
+)
+
+ENCODED_EML_BYTES = (
+    b"From: =?utf-8?q?Jos=C3=A9_Ruiz?=\n"
+    b"To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>\n"
+    b"To: Tomas Okonkwo <tomas.okonkwo@example.com>\n"
+    b"Bcc: Amara Diallo <amara.diallo@example.com>\n"
+    b"Reply-To: Priya Nandakumar <priya.nandakumar@example.com>\n"
+    b"Subject: =?utf-8?q?R=C3=A9sum=C3=A9_of_launch_notes?=\n"
+    b"Date: Mon, 14 Dec 2026 09:30:00 -0500\n"
+    b"Message-ID: <launch-notes-1@example.com>\n"
+    b"\n"
+    b"The launch notes are attached.\n"
+)
+
+HTML_EML_BYTES = (
+    b"From: Priya Nandakumar <priya.nandakumar@example.com>\n"
+    b"To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>\n"
+    b"Subject: HTML launch note\n"
+    b"MIME-Version: 1.0\n"
+    b"Content-Type: text/html; charset=utf-8\n"
+    b"\n"
+    b"<html><body><p>Hello <b>Mara</b>,</p>"
+    b"<p>The launch review is Friday &amp; the battery tests are done.</p>"
+    b"<script>alert('not evidence')</script></body></html>\n"
 )
 
 MBOX_BYTES = (
@@ -101,6 +161,17 @@ def test_thread_pdf_extracts_each_page():
         assert "Subject:" in page.text
 
 
+def test_stamp_only_pdf_page_is_flagged_for_ocr(tmp_path):
+    path = tmp_path / "stamped.pdf"
+    _write(path, _single_page_text_pdf("CONF-000123"))
+
+    result = extract_text.extract_file(path)
+
+    page = result.pages[0]
+    assert page.text.strip() == "CONF-000123"
+    assert page.needs_ocr is True
+
+
 def test_scan_pdf_reports_needs_ocr_not_guessed():
     result = extract_text.extract_file(SAMPLE / "scan-launch-readiness-note.pdf")
 
@@ -121,6 +192,7 @@ def test_eml_extracts_headers_and_body(tmp_path):
     assert len(result.messages) == 1
     message = result.messages[0]
     assert message.message_index == 1
+    assert message.is_empty is False
     assert "From: Priya Nandakumar <priya.nandakumar@example.com>" in message.text
     assert "To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>" in message.text
     assert "Cc: Tomas Okonkwo <tomas.okonkwo@example.com>" in message.text
@@ -136,6 +208,45 @@ def test_eml_module_parses_in_memory_bytes():
     assert "Subject: Launch readiness note" in messages[0].text
 
 
+def test_eml_preserves_all_recipients_and_decodes_headers(tmp_path):
+    path = tmp_path / "encoded.eml"
+    _write(path, ENCODED_EML_BYTES)
+
+    message = extract_text.extract_file(path).messages[0]
+
+    assert "Jos\u00e9 Ruiz" in message.text
+    assert "From:" in message.text
+    assert "To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>" in message.text
+    assert "To: Tomas Okonkwo <tomas.okonkwo@example.com>" in message.text
+    assert "Bcc: Amara Diallo <amara.diallo@example.com>" in message.text
+    assert "Reply-To: Priya Nandakumar <priya.nandakumar@example.com>" in message.text
+    assert "Subject: R\u00e9sum\u00e9 of launch notes" in message.text
+    assert "Message-ID: <launch-notes-1@example.com>" in message.text
+    assert "=?utf-8?q?" not in message.text
+
+
+def test_html_only_eml_is_stored_as_plain_text(tmp_path):
+    path = tmp_path / "message.eml"
+    _write(path, HTML_EML_BYTES)
+
+    message = extract_text.extract_file(path).messages[0]
+
+    assert message.is_empty is False
+    assert "Hello Mara," in message.text
+    assert "The launch review is Friday & the battery tests are done." in message.text
+    assert "<p>" not in message.text
+    assert "<b>" not in message.text
+    assert "not evidence" not in message.text
+
+
+def test_empty_eml_is_marked_empty():
+    messages = extract_text.extract_eml(b"")
+
+    assert len(messages) == 1
+    assert messages[0].text == ""
+    assert messages[0].is_empty is True
+
+
 def test_mbox_extracts_each_message(tmp_path):
     path = tmp_path / "thread.mbox"
     _write(path, MBOX_BYTES)
@@ -148,6 +259,26 @@ def test_mbox_extracts_each_message(tmp_path):
     assert "scheduled for Friday." in result.messages[0].text
     assert "Subject: Re: Launch readiness note" in result.messages[1].text
     assert "Confirmed." in result.messages[1].text
+
+
+def test_mbox_uses_decoded_headers_and_all_recipients(tmp_path):
+    path = tmp_path / "encoded.mbox"
+    _write(
+        path,
+        b"From priya.nandakumar@example.com Mon Dec 14 09:30:00 2026\n"
+        + ENCODED_EML_BYTES
+        + b"\n",
+    )
+
+    message = extract_text.extract_file(path).messages[0]
+
+    assert "Jos\u00e9 Ruiz" in message.text
+    assert "From:" in message.text
+    assert "To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>" in message.text
+    assert "To: Tomas Okonkwo <tomas.okonkwo@example.com>" in message.text
+    assert "Bcc: Amara Diallo <amara.diallo@example.com>" in message.text
+    assert "Subject: R\u00e9sum\u00e9 of launch notes" in message.text
+    assert "=?utf-8?q?" not in message.text
 
 
 def test_extraction_never_modifies_originals(tmp_path):
@@ -188,7 +319,7 @@ def test_folder_extracts_supported_and_reports_unsupported(tmp_path):
     _write(cleared / "sub" / "thread.mbox", MBOX_BYTES)
     _write(cleared / "notes.txt", b"plain text")
 
-    results, failures = extract_text.extract_folder_with_errors(cleared)
+    results, failures, skipped = extract_text.extract_folder_with_errors(cleared)
 
     assert [result.relative_path for result in results] == [
         "message.eml",
@@ -196,8 +327,22 @@ def test_folder_extracts_supported_and_reports_unsupported(tmp_path):
     ]
     assert results[0].format == "eml"
     assert results[1].format == "mbox"
-    assert [failure.relative_path for failure in failures] == ["notes.txt"]
-    assert "unsupported file type" in failures[0].error
+    assert failures == []
+    assert [skip.relative_path for skip in skipped] == ["notes.txt"]
+    assert "unsupported file type" in skipped[0].reason
+
+
+def test_folder_separates_skips_from_real_failures(tmp_path):
+    cleared = tmp_path / "cleared"
+    _write(cleared / "message.eml", EML_BYTES)
+    _write(cleared / "notes.txt", b"plain text")
+    _write(cleared / "broken.pdf", b"not a PDF")
+
+    results, failures, skipped = extract_text.extract_folder_with_errors(cleared)
+
+    assert [result.relative_path for result in results] == ["message.eml"]
+    assert [failure.relative_path for failure in failures] == ["broken.pdf"]
+    assert [skip.relative_path for skip in skipped] == ["notes.txt"]
 
 
 def test_folder_missing_raises(tmp_path):
@@ -229,3 +374,35 @@ def test_main_prints_json_and_returns_zero(tmp_path, capsys):
     assert captured.err == ""
     assert '"format": "eml"' in captured.out
     assert "Launch readiness note" in captured.out
+
+
+def test_main_reports_unsupported_files_as_skipped_without_failing(tmp_path, capsys):
+    cleared = tmp_path / "cleared"
+    _write(cleared / "message.eml", EML_BYTES)
+    _write(cleared / "notes.txt", b"plain text")
+
+    assert extract_text.main(["--cleared-folder", str(cleared)]) == 0
+    captured = capsys.readouterr()
+    assert "skipped: notes.txt: unsupported file type" in captured.err
+    assert "warning:" not in captured.err
+    assert '"format": "eml"' in captured.out
+
+
+def test_main_reports_real_failure_with_nonzero_status(tmp_path, capsys):
+    cleared = tmp_path / "cleared"
+    _write(cleared / "message.eml", EML_BYTES)
+    _write(cleared / "broken.pdf", b"not a PDF")
+
+    assert extract_text.main(["--cleared-folder", str(cleared)]) == 1
+    captured = capsys.readouterr()
+    assert "warning: could not extract broken.pdf" in captured.err
+    assert '"format": "eml"' in captured.out
+
+
+def test_main_marks_empty_eml_in_json_output(tmp_path, capsys):
+    cleared = tmp_path / "cleared"
+    _write(cleared / "empty.eml", b"")
+
+    assert extract_text.main(["--cleared-folder", str(cleared)]) == 0
+    captured = capsys.readouterr()
+    assert '"is_empty": true' in captured.out
