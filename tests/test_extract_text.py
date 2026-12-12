@@ -275,6 +275,81 @@ def test_empty_eml_is_marked_empty():
     assert messages[0].is_empty is True
 
 
+def test_header_only_eml_is_marked_empty(tmp_path):
+    path = tmp_path / "header-only.eml"
+    _write(path, b"From: a@example.com\nSubject: gone\n\n")
+
+    message = extract_text.extract_file(path).messages[0]
+
+    assert message.is_empty is True
+    assert "Subject: gone" in message.text
+
+
+def test_non_email_bytes_fail_extraction(tmp_path):
+    path = tmp_path / "corrupt.eml"
+    _write(path, b"\x00\x01 not an email at all\nrandom bytes\n")
+
+    with pytest.raises(ValueError, match="no recognized headers"):
+        extract_text.extract_file(path)
+
+
+def test_plain_text_attachment_is_not_the_body(tmp_path):
+    path = tmp_path / "mixed.eml"
+    _write(
+        path,
+        b"From: Priya Nandakumar <priya.nandakumar@example.com>\n"
+        b"To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>\n"
+        b"Subject: Mixed body and attachment\n"
+        b"MIME-Version: 1.0\n"
+        b"Content-Type: multipart/mixed; boundary=mix\n"
+        b"\n"
+        b"--mix\n"
+        b"Content-Type: text/html; charset=utf-8\n"
+        b"\n"
+        b"<p>REAL BODY</p>\n"
+        b"--mix\n"
+        b"Content-Type: text/plain; charset=utf-8\n"
+        b"Content-Disposition: attachment; filename=notes.txt\n"
+        b"\n"
+        b"ATTACHMENT CONTENT\n"
+        b"--mix--\n",
+    )
+
+    message = extract_text.extract_file(path).messages[0]
+
+    assert "REAL BODY" in message.text
+    assert "ATTACHMENT CONTENT" not in message.text
+    assert message.is_empty is False
+
+
+def test_blank_body_with_attachment_is_marked_empty(tmp_path):
+    path = tmp_path / "attachment-only.eml"
+    _write(
+        path,
+        b"From: Priya Nandakumar <priya.nandakumar@example.com>\n"
+        b"To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>\n"
+        b"Subject: Attachment only\n"
+        b"MIME-Version: 1.0\n"
+        b"Content-Type: multipart/mixed; boundary=mix\n"
+        b"\n"
+        b"--mix\n"
+        b"Content-Type: text/html; charset=utf-8\n"
+        b"\n"
+        b"   \n"
+        b"--mix\n"
+        b"Content-Type: text/plain; charset=utf-8\n"
+        b"Content-Disposition: attachment; filename=notes.txt\n"
+        b"\n"
+        b"ATTACHMENT CONTENT\n"
+        b"--mix--\n",
+    )
+
+    message = extract_text.extract_file(path).messages[0]
+
+    assert "ATTACHMENT CONTENT" not in message.text
+    assert message.is_empty is True
+
+
 def test_mbox_extracts_each_message(tmp_path):
     path = tmp_path / "thread.mbox"
     _write(path, MBOX_BYTES)

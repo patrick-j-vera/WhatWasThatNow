@@ -267,17 +267,27 @@ def _decode_part_payload(part) -> str:
     return _normalize_newlines(payload.decode(charset, errors="replace"))
 
 
+def _is_attachment(part) -> bool:
+    """Return True when ``part`` is an attachment rather than the body."""
+    return (
+        part.get_content_disposition() == "attachment"
+        or part.get_filename() is not None
+    )
+
+
 def _message_body_text(message) -> str:
     """Return the first text/plain (else text/html) body as plain text.
 
     An HTML-only body is converted to plain text so later quotes and search
     never carry markup. Empty or whitespace-only parts are skipped so a blank
-    plain alternative never hides a real HTML body. A message with no non-empty
-    text part returns ``""``; nothing is guessed for it.
+    plain alternative never hides a real HTML body, and attached files are
+    skipped so attachment text is never reported as the message body. A
+    message with no non-empty inline text part returns ``""``; nothing is
+    guessed for it.
     """
     for content_type in ("text/plain", "text/html"):
         for part in message.walk():
-            if part.is_multipart():
+            if part.is_multipart() or _is_attachment(part):
                 continue
             if part.get_content_type().lower() != content_type:
                 continue
@@ -289,14 +299,13 @@ def _message_body_text(message) -> str:
     return ""
 
 
-def _message_text(message) -> str:
+def _message_text(message, body: str) -> str:
     """Render one email message as header lines followed by its body text."""
     lines: list[str] = []
     for header in _EMAIL_HEADERS:
         for value in message.get_all(header, []):
             if value is not None:
                 lines.append(f"{header}: {value}")
-    body = _message_body_text(message)
     if body:
         if lines:
             lines.append("")
@@ -305,11 +314,11 @@ def _message_text(message) -> str:
 
 
 def _message_text_entry(message_index: int, message) -> MessageText:
-    text = _message_text(message)
+    body = _message_body_text(message)
     return MessageText(
         message_index=message_index,
-        text=text,
-        is_empty=not text.strip(),
+        text=_message_text(message, body),
+        is_empty=not body.strip(),
     )
 
 
@@ -323,9 +332,22 @@ def _mbox_message_factory(file):
     return _parse_message(file.read())
 
 
+def _has_recognized_header(message) -> bool:
+    """Return True when ``message`` carries at least one header we keep."""
+    return any(message.get_all(header) for header in _EMAIL_HEADERS)
+
+
 def extract_eml(data: bytes) -> tuple[MessageText, ...]:
-    """Extract the single message inside an in-memory ``.eml`` file."""
-    return (_message_text_entry(1, _parse_message(data)),)
+    """Extract the single message inside an in-memory ``.eml`` file.
+
+    Raises ``ValueError`` when a non-empty file carries no recognized email
+    header, so arbitrary bytes are reported as a failure instead of being
+    passed downstream as message text.
+    """
+    message = _parse_message(data)
+    if data.strip() and not _has_recognized_header(message):
+        raise ValueError("not an email message: no recognized headers")
+    return (_message_text_entry(1, message),)
 
 
 def extract_mbox(path: Path) -> tuple[MessageText, ...]:
