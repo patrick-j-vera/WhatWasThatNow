@@ -239,6 +239,34 @@ def test_html_only_eml_is_stored_as_plain_text(tmp_path):
     assert "not evidence" not in message.text
 
 
+def test_empty_plain_alternative_falls_back_to_html(tmp_path):
+    path = tmp_path / "alternative.eml"
+    _write(
+        path,
+        b"From: Priya Nandakumar <priya.nandakumar@example.com>\n"
+        b"To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>\n"
+        b"Subject: Empty plain alternative\n"
+        b"MIME-Version: 1.0\n"
+        b"Content-Type: multipart/alternative; boundary=alt\n"
+        b"\n"
+        b"--alt\n"
+        b"Content-Type: text/plain; charset=utf-8\n"
+        b"\n"
+        b"   \n"
+        b"--alt\n"
+        b"Content-Type: text/html; charset=utf-8\n"
+        b"\n"
+        b"<p>Real body here.</p>\n"
+        b"--alt--\n",
+    )
+
+    message = extract_text.extract_file(path).messages[0]
+
+    assert message.is_empty is False
+    assert "Real body here." in message.text
+    assert "<p>" not in message.text
+
+
 def test_empty_eml_is_marked_empty():
     messages = extract_text.extract_eml(b"")
 

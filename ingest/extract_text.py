@@ -271,17 +271,20 @@ def _message_body_text(message) -> str:
     """Return the first text/plain (else text/html) body as plain text.
 
     An HTML-only body is converted to plain text so later quotes and search
-    never carry markup. A message with no text part returns ``""``; nothing
-    is guessed for it.
+    never carry markup. Empty or whitespace-only parts are skipped so a blank
+    plain alternative never hides a real HTML body. A message with no non-empty
+    text part returns ``""``; nothing is guessed for it.
     """
     for content_type in ("text/plain", "text/html"):
         for part in message.walk():
             if part.is_multipart():
                 continue
-            if part.get_content_type().lower() == content_type:
-                text = _decode_part_payload(part)
-                if content_type == "text/html":
-                    return _html_to_text(text)
+            if part.get_content_type().lower() != content_type:
+                continue
+            text = _decode_part_payload(part)
+            if content_type == "text/html":
+                text = _html_to_text(text)
+            if text.strip():
                 return text
     return ""
 
