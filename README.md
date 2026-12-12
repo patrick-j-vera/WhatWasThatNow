@@ -4,7 +4,7 @@ See who said what, and when.
 
 WhatWasThatNow loads a whole document record, then answers questions as you would an AI chat assistant, with every answer drawn from those documents and citing its source: who said what, to whom, when, and whether the account changed.
 
-Status: early work in progress at phase P2.
+Status: early work in progress at phase P3.
 
 This repository contains only invented sample data; real documents never belong in it.
 
@@ -73,6 +73,24 @@ Preview the plan offline with the fake transport:
 ```sh
 python3 scripts/setup.py --dry-run --fake-transport --config config/setup.example.conf
 ```
+
+## Fingerprinting the cleared folder
+
+Only files the owner placed in the gitignored `cleared/` folder are processed.
+The ingest step reads them and computes a SHA-256 fingerprint of each, without
+modifying, moving or writing into the originals:
+
+```sh
+python3 ingest/fingerprint.py --cleared-folder cleared
+```
+
+The folder defaults to the repository's `cleared/` folder. For every readable
+regular file it prints one `sha256  relative/path` line, using the same
+lower-case hex digest as the `source_file.sha256` column, and returns a
+non-zero status when a file cannot be read or the folder is missing; the
+reason goes to standard error and the remaining files are still fingerprinted.
+Symbolic links are skipped so a link cannot direct the reader outside the
+cleared folder.
 
 ## Checks
 
