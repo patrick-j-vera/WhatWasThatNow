@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,6 +30,14 @@ class FileFingerprint:
 
     relative_path: str
     sha256: str
+
+
+@dataclass(frozen=True)
+class ReadFailure:
+    """One file that could not be read, with the reason it could not."""
+
+    relative_path: str
+    error: str
 
 
 def sha256_of_file(path: Path) -> str:
@@ -53,28 +62,51 @@ def default_cleared_folder() -> Path:
     return Path(__file__).resolve().parent.parent / "cleared"
 
 
-def fingerprint_folder(cleared_folder: str | Path) -> list[FileFingerprint]:
-    """Fingerprint every regular file inside ``cleared_folder``.
+def fingerprint_folder_with_errors(
+    cleared_folder: str | Path,
+) -> tuple[list[FileFingerprint], list[ReadFailure]]:
+    """Fingerprint every readable regular file inside ``cleared_folder``.
 
     Only paths under the configured folder are ever opened. Symbolic links are
     skipped so a link cannot direct the reader outside the cleared folder, and
     directories are never read. Results are returned in deterministic,
     lexicographic order by the folder-relative path.
 
-    The folder and the files it contains are never modified. A missing folder
-    yields no results.
+    A file that cannot be read is collected as a ``ReadFailure`` and the rest of
+    the folder is still fingerprinted, so one bad file never discards the work
+    for every other file. The folder and the files it contains are never
+    modified.
+
+    Raises ``NotADirectoryError`` when ``cleared_folder`` is missing or is not a
+    directory, so a configuration mistake is never mistaken for an empty folder.
     """
     folder = Path(cleared_folder)
+    if not folder.is_dir():
+        raise NotADirectoryError(
+            f"cleared folder does not exist or is not a directory: {folder}"
+        )
     results = []
+    failures = []
     for path in sorted(folder.rglob("*")):
         if path.is_symlink() or not path.is_file():
             continue
-        results.append(
-            FileFingerprint(
-                relative_path=path.relative_to(folder).as_posix(),
-                sha256=sha256_of_file(path),
-            )
-        )
+        relative_path = path.relative_to(folder).as_posix()
+        try:
+            digest = sha256_of_file(path)
+        except OSError as exc:
+            failures.append(ReadFailure(relative_path=relative_path, error=str(exc)))
+            continue
+        results.append(FileFingerprint(relative_path=relative_path, sha256=digest))
+    return results, failures
+
+
+def fingerprint_folder(cleared_folder: str | Path) -> list[FileFingerprint]:
+    """Fingerprint every readable regular file inside ``cleared_folder``.
+
+    Returns only the successful fingerprints. Use
+    ``fingerprint_folder_with_errors`` when the unreadable files matter.
+    """
+    results, _ = fingerprint_folder_with_errors(cleared_folder)
     return results
 
 
@@ -90,8 +122,26 @@ def main(argv=None) -> int:
         help="folder to scan (default: the repo's gitignored cleared/ folder)",
     )
     args = parser.parse_args(argv)
-    for result in fingerprint_folder(args.cleared_folder):
+    try:
+        results, failures = fingerprint_folder_with_errors(args.cleared_folder)
+    except NotADirectoryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    for result in results:
         print(f"{result.sha256}  {result.relative_path}")
+    for failure in failures:
+        print(
+            f"warning: could not read {failure.relative_path}: {failure.error}",
+            file=sys.stderr,
+        )
+    if failures:
+        print(
+            f"{len(failures)} file(s) could not be read:",
+            file=sys.stderr,
+        )
+        for failure in failures:
+            print(f"  {failure.relative_path}", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -126,3 +126,86 @@ def test_empty_folder_yields_no_results(tmp_path):
 
 def test_default_folder_resolves_to_repo_root_cleared():
     assert fingerprint.default_cleared_folder() == REPO_ROOT / "cleared"
+
+
+def test_unreadable_file_does_not_abort_the_rest(tmp_path, monkeypatch):
+    cleared = tmp_path / "cleared"
+    _write(cleared / "bad.txt", b"unreadable")
+    _write(cleared / "good.txt", b"abc")
+    real_sha256 = fingerprint.sha256_of_file
+
+    def flaky_sha256(path):
+        if path.name == "bad.txt":
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_sha256(path)
+
+    monkeypatch.setattr(fingerprint, "sha256_of_file", flaky_sha256)
+
+    results, failures = fingerprint.fingerprint_folder_with_errors(cleared)
+
+    assert [result.relative_path for result in results] == ["good.txt"]
+    assert results[0].sha256 == SHA256_ABC
+    assert [failure.relative_path for failure in failures] == ["bad.txt"]
+    assert "Permission denied" in failures[0].error
+
+
+def test_missing_folder_raises_instead_of_looking_empty(tmp_path):
+    missing = tmp_path / "typo"
+
+    try:
+        fingerprint.fingerprint_folder(missing)
+    except NotADirectoryError as exc:
+        assert "typo" in str(exc)
+    else:
+        raise AssertionError("missing folder should raise NotADirectoryError")
+
+
+def test_folder_that_is_a_file_raises(tmp_path):
+    not_a_folder = tmp_path / "cleared.txt"
+    not_a_folder.write_bytes(b"abc")
+
+    try:
+        fingerprint.fingerprint_folder(not_a_folder)
+    except NotADirectoryError:
+        pass
+    else:
+        raise AssertionError("a file path should raise NotADirectoryError")
+
+
+def test_main_missing_folder_warns_and_fails(tmp_path, capsys):
+    missing = tmp_path / "typo"
+
+    assert fingerprint.main(["--cleared-folder", str(missing)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "typo" in captured.err
+
+
+def test_main_empty_folder_succeeds_without_output(tmp_path, capsys):
+    cleared = tmp_path / "cleared"
+    cleared.mkdir()
+
+    assert fingerprint.main(["--cleared-folder", str(cleared)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+
+
+def test_main_reports_failed_files_after_the_successes(tmp_path, capsys, monkeypatch):
+    cleared = tmp_path / "cleared"
+    _write(cleared / "bad.txt", b"unreadable")
+    _write(cleared / "good.txt", b"abc")
+    real_sha256 = fingerprint.sha256_of_file
+
+    def flaky_sha256(path):
+        if path.name == "bad.txt":
+            raise OSError(5, "Input/output error", str(path))
+        return real_sha256(path)
+
+    monkeypatch.setattr(fingerprint, "sha256_of_file", flaky_sha256)
+
+    assert fingerprint.main(["--cleared-folder", str(cleared)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == f"{SHA256_ABC}  good.txt\n"
+    assert "bad.txt" in captured.err
+    assert "could not be read" in captured.err
