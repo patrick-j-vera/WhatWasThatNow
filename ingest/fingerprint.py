@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,6 +58,11 @@ def sha256_of_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _relative_path(path: Path, folder: Path) -> str:
+    """Return ``path`` relative to ``folder`` as a POSIX path."""
+    return path.relative_to(folder).as_posix()
+
+
 def default_cleared_folder() -> Path:
     """Return the repo's default cleared folder (the gitignored ``cleared/``)."""
     return Path(__file__).resolve().parent.parent / "cleared"
@@ -74,8 +80,9 @@ def fingerprint_folder_with_errors(
 
     A file that cannot be read is collected as a ``ReadFailure`` and the rest of
     the folder is still fingerprinted, so one bad file never discards the work
-    for every other file. The folder and the files it contains are never
-    modified.
+    for every other file. A directory whose contents cannot be listed is
+    recorded the same way, so no file disappears from the results unnoticed. The
+    folder and the files it contains are never modified.
 
     Raises ``NotADirectoryError`` when ``cleared_folder`` is missing or is not a
     directory, so a configuration mistake is never mistaken for an empty folder.
@@ -87,16 +94,52 @@ def fingerprint_folder_with_errors(
         )
     results = []
     failures = []
-    for path in sorted(folder.rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        relative_path = path.relative_to(folder).as_posix()
+    pending = [folder]
+    while pending:
+        directory = pending.pop()
         try:
-            digest = sha256_of_file(path)
+            with os.scandir(directory) as iterator:
+                entries = sorted(iterator, key=lambda entry: entry.name)
         except OSError as exc:
-            failures.append(ReadFailure(relative_path=relative_path, error=str(exc)))
+            failures.append(
+                ReadFailure(
+                    relative_path=_relative_path(directory, folder),
+                    error=str(exc),
+                )
+            )
             continue
-        results.append(FileFingerprint(relative_path=relative_path, sha256=digest))
+        subdirectories = []
+        for entry in entries:
+            path = Path(entry.path)
+            try:
+                if entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    subdirectories.append(path)
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                relative_path = _relative_path(path, folder)
+                try:
+                    digest = sha256_of_file(path)
+                except OSError as exc:
+                    failures.append(
+                        ReadFailure(relative_path=relative_path, error=str(exc))
+                    )
+                    continue
+                results.append(
+                    FileFingerprint(relative_path=relative_path, sha256=digest)
+                )
+            except OSError as exc:
+                failures.append(
+                    ReadFailure(
+                        relative_path=_relative_path(path, folder),
+                        error=str(exc),
+                    )
+                )
+        pending.extend(subdirectories)
+    results.sort(key=lambda result: result.relative_path)
+    failures.sort(key=lambda failure: failure.relative_path)
     return results, failures
 
 

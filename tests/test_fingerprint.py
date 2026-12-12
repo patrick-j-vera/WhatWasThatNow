@@ -12,8 +12,11 @@ imported.
 
 import hashlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -147,6 +150,42 @@ def test_unreadable_file_does_not_abort_the_rest(tmp_path, monkeypatch):
     assert results[0].sha256 == SHA256_ABC
     assert [failure.relative_path for failure in failures] == ["bad.txt"]
     assert "Permission denied" in failures[0].error
+
+
+def test_unlistable_directory_is_reported_not_silently_skipped(tmp_path, capsys):
+    if not hasattr(os, "geteuid") or os.geteuid() == 0:
+        pytest.skip("permission checks do not apply to this user")
+    cleared = tmp_path / "cleared"
+    _write(cleared / "good.txt", b"abc")
+    locked = cleared / "locked"
+    locked.mkdir()
+    _write(locked / "hidden.txt", b"hidden")
+    locked.chmod(0)
+    try:
+        assert fingerprint.main(["--cleared-folder", str(cleared)]) == 1
+    finally:
+        locked.chmod(0o700)
+
+    captured = capsys.readouterr()
+    assert captured.out == f"{SHA256_ABC}  good.txt\n"
+    assert "locked" in captured.err
+    assert "hidden.txt" not in captured.err
+
+
+def test_walk_error_is_reported_as_a_failure(tmp_path, monkeypatch):
+    cleared = tmp_path / "cleared"
+    cleared.mkdir()
+
+    def failing_scandir(_path):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(fingerprint.os, "scandir", failing_scandir)
+
+    results, failures = fingerprint.fingerprint_folder_with_errors(cleared)
+
+    assert results == []
+    assert [failure.relative_path for failure in failures] == ["."]
+    assert "Input/output error" in failures[0].error
 
 
 def test_missing_folder_raises_instead_of_looking_empty(tmp_path):
