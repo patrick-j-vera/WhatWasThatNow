@@ -92,6 +92,27 @@ reason goes to standard error and the remaining files are still fingerprinted.
 Symbolic links are skipped so a link cannot direct the reader outside the
 cleared folder.
 
+## Extracting text from the cleared folder
+
+The text-extraction step reads each supported file in the cleared folder
+strictly read-only and extracts its text:
+
+- Digital PDFs are read page by page with pypdfium2.
+- `.eml` email files are parsed with the standard `email` module.
+- `.mbox` containers are parsed with the standard `mailbox` module.
+
+```sh
+python3 ingest/extract_text.py --cleared-folder cleared
+```
+
+The folder defaults to the repository's `cleared/` folder. It prints one JSON
+object per file; each PDF page's `needs_ocr` flag is true when the page has no
+text layer (for example a scanned page), so those pages are passed to P4's OCR
+step instead of being guessed here. The originals are never modified, symbolic
+links are skipped, and a file that cannot be extracted (unreadable, unsupported
+type, or malformed) is reported on standard error with a non-zero status while
+the remaining files are still extracted.
+
 ## Checks
 
 Every pull request runs two GitHub Actions checks:
