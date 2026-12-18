@@ -8,9 +8,9 @@ tests can substitute a fake transport and never touch the network. The setup
 script's wrangler transport is the alternative boundary: it drives the
 wrangler CLI with the owner's ``wrangler login`` session. Setup uses the REST
 API for D1 database and migration administration and for R2 bucket
-administration; object uploads in a later phase can use R2's S3-compatible
-interface behind the same seam, or this module can be swapped for another
-storage backend without changing ``scripts/setup.py``.
+administration; object uploads use R2's S3-compatible interface in
+``scripts/s3_storage.py`` behind the same seam, or this module can be swapped
+for another storage backend without changing ``scripts/setup.py``.
 
 The API token is used only to build the ``Authorization`` header. It is never
 placed in a URL, never returned, and never interpolated into an error message;
