@@ -462,3 +462,97 @@ def test_sample_import_resumes_after_an_interrupted_upload(database):
     }
     assert "failed" in upload_statuses
     assert "succeeded" in upload_statuses
+
+
+# --------------------------------------------------------------------------
+# CLI error handling
+# --------------------------------------------------------------------------
+
+def _write_config(directory, **overrides):
+    values = {
+        "account_id": "0123456789abcdef0123456789abcdef",
+        "database_name": "whatwasthatnow-db",
+        "r2_bucket_name": BUCKET,
+        "migrations_dir": str(REPO_ROOT / "db" / "migrations"),
+    }
+    values.update(overrides)
+    path = Path(directory) / "setup.conf"
+    path.write_text(
+        "".join(f"{key} = {value}\n" for key, value in values.items()),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_main_reports_missing_config_as_clean_error(tmp_path, capsys):
+    code = upload.main([
+        "--fake-transport",
+        "--config", str(tmp_path / "missing.conf"),
+    ])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "configuration error" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_main_reports_missing_cleared_folder_as_clean_error(tmp_path, capsys):
+    config = _write_config(tmp_path)
+    code = upload.main([
+        "--fake-transport",
+        "--config", str(config),
+        "--cleared-folder", str(tmp_path / "missing"),
+    ])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "cleared folder" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_main_reports_setup_cloudflare_error_without_traceback(
+    tmp_path, capsys, monkeypatch
+):
+    import setup as setup_module
+
+    config = _write_config(tmp_path)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "test-token-not-a-real-secret")
+    monkeypatch.setattr(
+        setup_module,
+        "build_client",
+        lambda config, token: (_ for _ in ()).throw(
+            setup_module.cloudflare.CloudflareError("could not reach Cloudflare")
+        ),
+    )
+    code = upload.main([
+        "--config", str(config),
+        "--cleared-folder", str(tmp_path),
+    ])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "CloudflareError" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_main_redacts_secrets_from_unexpected_errors(
+    tmp_path, capsys, monkeypatch
+):
+    import setup as setup_module
+
+    token = "test-token-not-a-real-secret"
+    config = _write_config(tmp_path)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", token)
+    monkeypatch.setattr(
+        setup_module,
+        "build_client",
+        lambda config, token: (_ for _ in ()).throw(
+            RuntimeError(f"unexpected failure with {token}")
+        ),
+    )
+    code = upload.main([
+        "--config", str(config),
+        "--cleared-folder", str(tmp_path),
+    ])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "RuntimeError" in captured.err
+    assert token not in captured.err
+    assert "Traceback" not in captured.err

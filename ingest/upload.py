@@ -538,69 +538,100 @@ def main(argv=None) -> int:
         ),
     )
     args = parser.parse_args(argv)
-
-    if args.fake_transport:
-        import setup as setup_module  # local scripts module
-
-        config = setup_module.load_config(args.config, allow_blank_account_id=True)
-        database = _fake_database_with_migrations(config.migrations_dir)
-        storage = InMemoryStorage()
-        report = import_cleared_folder(
-            args.cleared_folder, database, storage, config.r2_bucket_name
-        )
-        return _print_report(report, sys.stdout, sys.stderr)
-
     import s3_storage  # local scripts module
     import setup as setup_module  # local scripts module
 
-    config = setup_module.load_config(args.config, allow_blank_account_id=True)
-    if config.transport == "wrangler":
-        print(
-            "error: the upload step uses the S3-compatible REST path; set "
-            "transport = rest in the config and provide R2 access-key "
-            "credentials",
-            file=sys.stderr,
-        )
-        return 1
-    if not config.account_id:
-        print(
-            "error: account_id is required for the upload step",
-            file=sys.stderr,
-        )
-        return 1
+    secrets = []
+    try:
+        if args.fake_transport:
+            config = setup_module.load_config(
+                args.config, allow_blank_account_id=True
+            )
+            database = _fake_database_with_migrations(config.migrations_dir)
+            storage = InMemoryStorage()
+            report = import_cleared_folder(
+                args.cleared_folder, database, storage, config.r2_bucket_name
+            )
+            return _print_report(report, sys.stdout, sys.stderr)
 
-    token = setup_module.resolve_token(config, os.environ)
-    client = setup_module.build_client(config, token)
-    databases = client.list_d1_databases()
-    database = setup_module._find_by_name(databases, config.database_name)
-    if database is None:
+        config = setup_module.load_config(
+            args.config, allow_blank_account_id=True
+        )
+        if config.transport == "wrangler":
+            print(
+                "error: the upload step uses the S3-compatible REST path; set "
+                "transport = rest in the config and provide R2 access-key "
+                "credentials",
+                file=sys.stderr,
+            )
+            return 1
+        if not config.account_id:
+            print(
+                "error: account_id is required for the upload step",
+                file=sys.stderr,
+            )
+            return 1
+
+        token = setup_module.resolve_token(config, os.environ)
+        secrets.append(token)
+        client = setup_module.build_client(config, token)
+        databases = client.list_d1_databases()
+        database = setup_module._find_by_name(databases, config.database_name)
+        if database is None:
+            print(
+                f"error: D1 database {config.database_name!r} not found; "
+                "run scripts/setup.py first",
+                file=sys.stderr,
+            )
+            return 1
+        database_id = setup_module._database_id(database)
+
+        access_key_id = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
+        secret_access_key = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
+        if not access_key_id or not secret_access_key:
+            print(
+                "error: R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be set "
+                "for the S3-compatible upload path (never put them in the "
+                "config file)",
+                file=sys.stderr,
+            )
+            return 1
+        secrets.extend((access_key_id, secret_access_key))
+
+        storage = s3_storage.S3Storage(
+            config.account_id, access_key_id, secret_access_key
+        )
+        report = import_cleared_folder(
+            args.cleared_folder, BoundDatabase(client, database_id), storage,
+            config.r2_bucket_name,
+        )
+        return _print_report(report, sys.stdout, sys.stderr)
+    except setup_module.ConfigError as exc:
         print(
-            f"error: D1 database {config.database_name!r} not found; "
-            "run scripts/setup.py first",
+            f"configuration error: {setup_module._redact(str(exc), secrets)}",
             file=sys.stderr,
         )
         return 1
-    database_id = setup_module._database_id(database)
-
-    access_key_id = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
-    secret_access_key = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
-    if not access_key_id or not secret_access_key:
+    except NotADirectoryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except (
+        setup_module.cloudflare.CloudflareError,
+        s3_storage.S3Error,
+    ) as exc:
         print(
-            "error: R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be set "
-            "for the S3-compatible upload path (never put them in the config "
-            "file)",
+            f"error: {exc.__class__.__name__}: "
+            f"{setup_module._redact(str(exc), secrets)}",
             file=sys.stderr,
         )
         return 1
-
-    storage = s3_storage.S3Storage(
-        config.account_id, access_key_id, secret_access_key
-    )
-    report = import_cleared_folder(
-        args.cleared_folder, BoundDatabase(client, database_id), storage,
-        config.r2_bucket_name,
-    )
-    return _print_report(report, sys.stdout, sys.stderr)
+    except Exception as exc:  # defensive: never leak a stack trace to the owner
+        print(
+            f"error: {exc.__class__.__name__}: "
+            f"{setup_module._redact(str(exc), secrets)}",
+            file=sys.stderr,
+        )
+        return 1
 
 
 if __name__ == "__main__":
