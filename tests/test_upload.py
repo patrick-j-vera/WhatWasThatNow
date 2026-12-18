@@ -236,6 +236,105 @@ def test_resume_continues_a_file_that_failed_its_upload(tmp_path, database):
     assert ("store_text", "succeeded") in steps
 
 
+class FailingDatabase:
+    def __init__(self, inner, matcher):
+        self.inner = inner
+        self.matcher = matcher
+        self.failed = False
+
+    def query(self, sql):
+        if not self.failed and self.matcher("query", sql):
+            self.failed = True
+            raise RuntimeError("simulated database failure")
+        return self.inner.query(sql)
+
+    def batch(self, statements):
+        if not self.failed and self.matcher("batch", statements):
+            self.failed = True
+            raise RuntimeError("simulated database failure")
+        return self.inner.batch(statements)
+
+
+@pytest.mark.parametrize(
+    "matcher",
+    [
+        lambda kind, sql: kind == "query" and "INSERT INTO source_file" in sql,
+        lambda kind, sql: kind == "batch"
+        and any("INSERT INTO pipeline_run" in s and "'pending'" in s for s in sql),
+        lambda kind, sql: kind == "query"
+        and "INSERT INTO pipeline_run" in sql
+        and "'running'" in sql,
+    ],
+    ids=["create-source-file", "insert-pending", "record-running"],
+)
+def test_database_failure_setting_up_one_file_does_not_abort_others(
+    tmp_path, database, matcher
+):
+    _write(tmp_path / "a.eml", EML)
+    _write(tmp_path / "b.eml", EML.replace(b"Friday", b"Tuesday"))
+
+    storage = upload.InMemoryStorage()
+    flaky = FailingDatabase(database, matcher)
+    report = _import(tmp_path, flaky, storage)
+
+    assert [result.relative_path for result in report.imported] == ["b.eml"]
+    assert len(report.failures) == 1
+    assert report.failures[0].relative_path == "a.eml"
+    assert "fingerprint" in report.failures[0].error
+    assert _count(database, "page") == 1
+
+
+class MutatingUploadDatabase:
+    def __init__(self, inner, path, replacement):
+        self.inner = inner
+        self.path = path
+        self.replacement = replacement
+        self.mutated = False
+
+    def query(self, sql):
+        rows = self.inner.query(sql)
+        if (
+            not self.mutated
+            and "INSERT INTO pipeline_run" in sql
+            and "'upload_object'" in sql
+            and "'running'" in sql
+        ):
+            self.path.write_bytes(self.replacement)
+            self.mutated = True
+        return rows
+
+    def batch(self, statements):
+        return self.inner.batch(statements)
+
+
+def test_file_changed_after_fingerprint_fails_without_storing_stale_key(
+    tmp_path, database
+):
+    path = tmp_path / "a.eml"
+    _write(path, EML)
+    storage = upload.InMemoryStorage()
+    flaky = MutatingUploadDatabase(
+        database, path, EML.replace(b"Friday", b"Tuesday")
+    )
+
+    report = _import(tmp_path, flaky, storage)
+
+    assert len(report.imported) == 0
+    assert len(report.failures) == 1
+    assert report.failures[0].relative_path == "a.eml"
+    assert "upload_object" in report.failures[0].error
+    assert storage.objects == {}
+    assert _count(database, "page") == 0
+    statuses = {
+        row["status"]
+        for row in database.query(
+            "SELECT status FROM pipeline_run WHERE step = 'upload_object'"
+        )
+    }
+    assert "failed" in statuses
+    assert "succeeded" not in statuses
+
+
 def test_unsupported_files_are_skipped_and_others_still_import(tmp_path, database):
     _write(tmp_path / "note.txt", b"not an email or pdf")
     _write(tmp_path / "msg.eml", EML)

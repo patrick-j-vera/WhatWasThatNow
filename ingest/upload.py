@@ -30,6 +30,7 @@ wires the real Cloudflare D1 client and the S3-compatible R2 client from
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import sqlite3
 import sys
@@ -332,18 +333,24 @@ def _import_one(cleared_folder, relative_path, sha256, extraction, database,
     for step in STEPS:
         if statuses.get(step) == "succeeded":
             continue
-        if step == STEP_FINGERPRINT and source_file_id is None:
-            source_file_id = _create_source_file(
-                database, sha256, relative_path, mime_type, storage_key,
-                page_count, imported_at,
-            )
-            _insert_pending_rows(
-                database, source_file_id, _STEPS_AFTER_FINGERPRINT, version
-            )
-        _record_step(database, source_file_id, step, "running", version, None)
         try:
+            if step == STEP_FINGERPRINT and source_file_id is None:
+                source_file_id = _create_source_file(
+                    database, sha256, relative_path, mime_type, storage_key,
+                    page_count, imported_at,
+                )
+                _insert_pending_rows(
+                    database, source_file_id, _STEPS_AFTER_FINGERPRINT, version
+                )
+            _record_step(database, source_file_id, step, "running", version, None)
             if step == STEP_UPLOAD_OBJECT:
                 data = (cleared_folder / relative_path).read_bytes()
+                actual_sha256 = hashlib.sha256(data).hexdigest()
+                if actual_sha256 != sha256:
+                    raise ValueError(
+                        "file content changed after fingerprint: "
+                        f"expected {sha256}, got {actual_sha256}"
+                    )
                 if not storage.object_exists(bucket_name, storage_key):
                     storage.put_object(bucket_name, storage_key, data)
             elif step == STEP_STORE_TEXT:
@@ -353,9 +360,13 @@ def _import_one(cleared_folder, relative_path, sha256, extraction, database,
             # stored by store_text.
             _record_step(database, source_file_id, step, "succeeded", version, None)
         except Exception as exc:  # noqa: BLE001 - record and continue others
-            _record_step(
-                database, source_file_id, step, "failed", version, str(exc)
-            )
+            if source_file_id is not None:
+                try:
+                    _record_step(
+                        database, source_file_id, step, "failed", version, str(exc)
+                    )
+                except Exception:  # noqa: BLE001 - keep isolating other files
+                    pass
             return ImportFailure(
                 relative_path,
                 f"{step}: {exc.__class__.__name__}: {exc}",
@@ -430,10 +441,15 @@ def import_cleared_folder(cleared_folder, database, storage, bucket_name, *,
             )
             continue
 
-        outcome = _import_one(
-            folder, relative_path, fingerprint_result.sha256, extraction,
-            database, storage, bucket_name, clock, version,
-        )
+        try:
+            outcome = _import_one(
+                folder, relative_path, fingerprint_result.sha256, extraction,
+                database, storage, bucket_name, clock, version,
+            )
+        except Exception as exc:  # noqa: BLE001 - one file never aborts others
+            outcome = ImportFailure(
+                relative_path, f"import: {exc.__class__.__name__}: {exc}"
+            )
         if isinstance(outcome, ImportResult):
             imported.append(outcome)
         elif isinstance(outcome, AlreadyImported):
