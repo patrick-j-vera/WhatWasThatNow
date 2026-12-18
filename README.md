@@ -126,6 +126,37 @@ and `.mbox`) are reported as skipped without failing the run. A supported file
 that cannot be extracted (unreadable or malformed) is reported on standard
 error with a non-zero status, while the remaining files are still extracted.
 
+## Uploading files and text
+
+The upload step stores each cleared-folder file in R2 and its extracted text
+in D1, recording every processing step in the `pipeline_run` table. It builds
+on the fingerprint and text-extraction steps above, so it never opens an
+original for writing:
+
+```sh
+python3 ingest/upload.py --config config/setup.conf --cleared-folder cleared
+```
+
+It reads `account_id`, `database_name` and `r2_bucket_name` from the setup
+config, the API token from `CLOUDFLARE_API_TOKEN`, and R2 S3 credentials from
+`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (never from the config file).
+Run `scripts/setup.py` first so the D1 database exists.
+
+The import is idempotent and resumable:
+
+- A second run adds no duplicate `source_file` rows (deduplicated by SHA-256)
+  and no duplicate R2 objects (the object key is the SHA-256, so identical
+  content always lands on the same key).
+- Every step is recorded in `pipeline_run` as `pending`, `running`,
+  `succeeded` or `failed`; an interrupted run resumes each file from its first
+  incomplete step without corrupting or duplicating state.
+
+Preview the whole path offline with the in-memory seams:
+
+```sh
+python3 ingest/upload.py --fake-transport --config config/setup.example.conf --cleared-folder data/sample
+```
+
 ## Checks
 
 Every pull request runs two GitHub Actions checks:
