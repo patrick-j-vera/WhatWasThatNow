@@ -1,3 +1,8 @@
 # Runtime dependencies for the ingest processing step, pinned so CI and
 # local runs agree.
 pypdfium2==5.15.2
+# OCR for scanned pages (P4-T1). docs/plan.md section 5 targets "OCRmyPDF 17
+# or later"; 16.13.0 is the newest release on PyPI, so it is pinned here. The
+# real engine also needs the Tesseract (and, at 16.x, Ghostscript) system
+# binaries at runtime; tests inject a fake engine and never run them.
+ocrmypdf==16.13.0

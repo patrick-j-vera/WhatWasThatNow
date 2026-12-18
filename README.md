@@ -4,7 +4,7 @@ See who said what, and when.
 
 WhatWasThatNow loads a whole document record, then answers questions as you would an AI chat assistant, with every answer drawn from those documents and citing its source: who said what, to whom, when, and whether the account changed.
 
-Status: early work in progress at phase P3.
+Status: early work in progress at phase P4 (OCR).
 
 This repository contains only invented sample data; real documents never belong in it.
 
@@ -130,8 +130,11 @@ error with a non-zero status, while the remaining files are still extracted.
 
 The upload step stores each supported cleared-folder file in R2 and its
 extracted text in D1, recording every processing step in the `pipeline_run`
-table. It builds on the fingerprint and text-extraction steps above, so it
-never opens an original for writing:
+table. Scanned PDF pages (the pages the text-extraction step flags
+`needs_ocr`) are OCR'd and stored with their recognized text and a confidence
+value in `page.ocr_confidence`; every other page keeps a `NULL` confidence. It
+builds on the fingerprint and text-extraction steps above, so it never opens
+an original for writing:
 
 ```sh
 python3 ingest/upload.py --config config/setup.conf --cleared-folder cleared
@@ -158,11 +161,18 @@ The import is idempotent and resumable:
   file that cannot be read, extracted, uploaded or stored is reported on
   standard error with a non-zero status while the other files still import.
 
-Preview the whole path offline with the in-memory seams:
+Preview the whole path offline with the in-memory seams (a deterministic
+in-memory OCR engine stands in for OCRmyPDF, so no OCR software is needed):
 
 ```sh
 python3 ingest/upload.py --fake-transport --config config/setup.example.conf --cleared-folder data/sample
 ```
+
+The real upload path OCRs scanned pages with OCRmyPDF and Tesseract, so those
+binaries must be on `PATH` (OCRmyPDF 16.x also uses Ghostscript to rasterize
+pages). `docs/plan.md` section 5 targets OCRmyPDF 17 or later, which removes
+that Ghostscript dependency; the newest release on PyPI is pinned in
+`requirements.txt`.
 
 ## Checks
 

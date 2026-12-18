@@ -1,10 +1,13 @@
-"""P3-T3: upload cleared-folder files to R2 and their text to D1.
+"""P4-T1: upload cleared-folder files to R2 and their text to D1.
 
-Builds on P3-T1 (``ingest/fingerprint.py``) and P3-T2
-(``ingest/extract_text.py``): for every supported file in the cleared folder
-it stores the original bytes in R2 under a content-addressed key derived from
-the file's SHA-256, records one ``source_file`` row and one ``page`` row per
-extracted text unit, and logs every processing step in ``pipeline_run``.
+Builds on P3-T1 (``ingest/fingerprint.py``), P3-T2
+(``ingest/extract_text.py``) and P4-T1 (``ingest/ocr.py``): for every
+supported file in the cleared folder it stores the original bytes in R2 under
+a content-addressed key derived from the file's SHA-256, records one
+``source_file`` row and one ``page`` row per extracted text unit, OCRs the
+scanned pages (the pages P3-T2 flags ``needs_ocr``) and records each OCR'd
+page's text and confidence, and logs every processing step in
+``pipeline_run``.
 
 The import is idempotent and resumable:
 
@@ -20,11 +23,12 @@ The import is idempotent and resumable:
   corrupts or duplicates state.
 
 The originals are only ever opened read-only (RULE-1). The module depends on
-two injected seams so the whole path runs offline in tests: a ``database``
-with ``query(sql)`` and ``batch(statements)``, and a ``storage`` with
-``put_object(bucket, key, data)`` and ``object_exists(bucket, key)``. The CLI
-wires the real Cloudflare D1 client and the S3-compatible R2 client from
-``scripts/``; ``--fake-transport`` uses the in-memory seams below.
+injected seams so the whole path runs offline in tests: a ``database`` with
+``query(sql)`` and ``batch(statements)``, a ``storage`` with
+``put_object(bucket, key, data)`` and ``object_exists(bucket, key)``, and an
+``ocr_engine`` (``ingest/ocr.py``) with ``ocr_pages(pdf_bytes, page_numbers)``.
+The CLI wires the real Cloudflare D1 client, the S3-compatible R2 client and
+the OCRmyPDF engine; ``--fake-transport`` uses the in-memory seams below.
 """
 
 from __future__ import annotations
@@ -47,15 +51,28 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 import extract_text  # noqa: E402  (local ingest module)
 import fingerprint  # noqa: E402  (local ingest module)
+import ocr  # noqa: E402  (local ingest module)
 
-PIPELINE_VERSION = "p3-t3"
+PIPELINE_VERSION = "p4-t1"
 
 STEP_FINGERPRINT = "fingerprint"
 STEP_EXTRACT_TEXT = "extract_text"
+STEP_OCR = "ocr"
 STEP_UPLOAD_OBJECT = "upload_object"
 STEP_STORE_TEXT = "store_text"
-STEPS = (STEP_FINGERPRINT, STEP_EXTRACT_TEXT, STEP_UPLOAD_OBJECT, STEP_STORE_TEXT)
-_STEPS_AFTER_FINGERPRINT = (STEP_EXTRACT_TEXT, STEP_UPLOAD_OBJECT, STEP_STORE_TEXT)
+STEPS = (
+    STEP_FINGERPRINT,
+    STEP_EXTRACT_TEXT,
+    STEP_OCR,
+    STEP_UPLOAD_OBJECT,
+    STEP_STORE_TEXT,
+)
+_STEPS_AFTER_FINGERPRINT = (
+    STEP_EXTRACT_TEXT,
+    STEP_OCR,
+    STEP_UPLOAD_OBJECT,
+    STEP_STORE_TEXT,
+)
 
 _MIME_TYPES = {
     ".pdf": "application/pdf",
@@ -204,19 +221,61 @@ def _sql_literal(value) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def _pages_from_extraction(extraction):
-    """Return ``(page_count, ((page_number, text), ...))`` for one extraction.
+def _page_count(extraction) -> int:
+    """Return the number of stored page rows one extraction contributes."""
+    if extraction.format == "pdf":
+        return len(extraction.pages)
+    return len(extraction.messages)
 
-    PDFs contribute one page per PDF page; ``.eml`` and ``.mbox`` files
-    contribute one page per message, numbered by message position, so every
-    extracted text unit is stored page by page for P4 and later phases.
+
+def _needs_ocr_page_numbers(extraction) -> tuple[int, ...]:
+    """Return the 1-based page numbers of one extraction that need OCR."""
+    if extraction.format != "pdf":
+        return ()
+    return tuple(page.page_number for page in extraction.pages if page.needs_ocr)
+
+
+def _ocr_extraction(extraction, ocr_engine, folder, relative_path):
+    """OCR the pages of one extraction that need it; return the results.
+
+    Returns a tuple of ``OcrResult`` for the ``needs_ocr`` pages, empty when
+    none need OCR. Raises ``RuntimeError`` when a PDF has pages needing OCR
+    but no engine is configured, so a scan is never silently stored without
+    its text or confidence.
+    """
+    page_numbers = _needs_ocr_page_numbers(extraction)
+    if not page_numbers:
+        return ()
+    if ocr_engine is None:
+        raise RuntimeError("page(s) need OCR but no OCR engine is configured")
+    pdf_bytes = (folder / relative_path).read_bytes()
+    return ocr_engine.ocr_pages(pdf_bytes, page_numbers)
+
+
+def _pages_from_extraction(extraction, ocr_results):
+    """Return ``((page_number, text, ocr_confidence), ...)`` for storage.
+
+    PDF pages flagged ``needs_ocr`` take their text and confidence from
+    ``ocr_results`` (keyed by page number); every other page stores its
+    extracted text with a ``NULL`` confidence, meaning it was not OCR'd.
     """
     if extraction.format == "pdf":
-        return len(extraction.pages), tuple(
-            (page.page_number, page.text) for page in extraction.pages
+        ocr_by_page = {result.page_number: result for result in ocr_results}
+        return tuple(
+            (
+                page.page_number,
+                ocr_by_page[page.page_number].text
+                if page.page_number in ocr_by_page
+                else page.text,
+                ocr_by_page[page.page_number].confidence
+                if page.page_number in ocr_by_page
+                else None,
+            )
+            for page in extraction.pages
         )
-    return len(extraction.messages), tuple(
-        (message.message_index, message.text) for message in extraction.messages
+    return tuple(
+        (message.message_index, message.text, None)
+        for message in extraction.messages
     )
 
 
@@ -270,13 +329,28 @@ def _record_step(database, source_file_id, step, status, version, error):
     )
 
 
+def _confidence_sql(confidence) -> str:
+    """Return the SQL literal for an ``ocr_confidence`` (``NULL`` or a REAL)."""
+    if confidence is None:
+        return "NULL"
+    return str(float(confidence))
+
+
 def _store_pages(database, source_file_id, pages):
-    """Insert every page's text, idempotently by ``(source_file_id, page_number)``."""
+    """Insert or refresh every page's text and OCR confidence.
+
+    The conflict target is ``(source_file_id, page_number)``. A fresh import
+    inserts each row; a rerun that OCRs a previously stored scanned page
+    updates it with the recognized text and confidence instead of leaving the
+    pre-OCR empty text in place.
+    """
     statements = [
         "INSERT INTO page (source_file_id, page_number, text, ocr_confidence) "
-        f"VALUES ({source_file_id}, {page_number}, {_sql_literal(text)}, NULL) "
-        "ON CONFLICT(source_file_id, page_number) DO NOTHING"
-        for page_number, text in pages
+        f"VALUES ({source_file_id}, {page_number}, {_sql_literal(text)}, "
+        f"{_confidence_sql(confidence)}) "
+        "ON CONFLICT(source_file_id, page_number) DO UPDATE SET "
+        "text = excluded.text, ocr_confidence = excluded.ocr_confidence"
+        for page_number, text, confidence in pages
     ]
     if statements:
         database.batch(statements)
@@ -303,15 +377,16 @@ def _latest_step_statuses(database, source_file_id):
 # --------------------------------------------------------------------------
 
 def _import_one(cleared_folder, relative_path, sha256, extraction, database,
-                storage, bucket_name, clock, version):
+                storage, bucket_name, clock, version, ocr_engine):
     """Import one fingerprinted, extracted file; return a result object.
 
     The source file row is created by the fingerprint step; later steps are
     marked pending at that point. A step whose latest recorded status is
     ``succeeded`` is skipped on a resumed run; anything else (pending, running,
-    failed) is redone, and each write is idempotent.
+    failed) is redone, and each write is idempotent. Scanned pages are OCR'd
+    by the ``ocr`` step before their text and confidence are stored.
     """
-    page_count, pages = _pages_from_extraction(extraction)
+    page_count = _page_count(extraction)
     suffix = Path(relative_path).suffix.lower()
     mime_type = _MIME_TYPES.get(suffix, "application/octet-stream")
     storage_key = storage_key_for(sha256)
@@ -322,17 +397,30 @@ def _import_one(cleared_folder, relative_path, sha256, extraction, database,
     )
     source_file_id = rows[0]["id"] if rows else None
 
+    needs_ocr = bool(_needs_ocr_page_numbers(extraction))
     resumed = False
     statuses = {}
     if source_file_id is not None:
         statuses = _latest_step_statuses(database, source_file_id)
-        if statuses.get(STEP_STORE_TEXT) == "succeeded":
+        store_text_succeeded = statuses.get(STEP_STORE_TEXT) == "succeeded"
+        ocr_succeeded = statuses.get(STEP_OCR) == "succeeded"
+        if store_text_succeeded and (not needs_ocr or ocr_succeeded):
             return AlreadyImported(relative_path, sha256)
         resumed = True
 
+    ocr_results = None
     for step in STEPS:
         if statuses.get(step) == "succeeded":
-            continue
+            # A page stored before the OCR step existed has stale text for its
+            # scanned pages; redo store_text once OCR has (re)run so the
+            # recognized text and confidence replace the empty placeholder.
+            stale_store_text = (
+                step == STEP_STORE_TEXT
+                and needs_ocr
+                and statuses.get(STEP_OCR) != "succeeded"
+            )
+            if not stale_store_text:
+                continue
         try:
             if step == STEP_FINGERPRINT and source_file_id is None:
                 source_file_id = _create_source_file(
@@ -353,8 +441,20 @@ def _import_one(cleared_folder, relative_path, sha256, extraction, database,
                     )
                 if not storage.object_exists(bucket_name, storage_key):
                     storage.put_object(bucket_name, storage_key, data)
+            elif step == STEP_OCR:
+                ocr_results = _ocr_extraction(
+                    extraction, ocr_engine, cleared_folder, relative_path
+                )
             elif step == STEP_STORE_TEXT:
-                _store_pages(database, source_file_id, pages)
+                if ocr_results is None:
+                    ocr_results = _ocr_extraction(
+                        extraction, ocr_engine, cleared_folder, relative_path
+                    )
+                _store_pages(
+                    database,
+                    source_file_id,
+                    _pages_from_extraction(extraction, ocr_results),
+                )
             # fingerprint and extract_text have no further work here: the
             # fingerprint was computed above and extract_text's output is
             # stored by store_text.
@@ -376,12 +476,16 @@ def _import_one(cleared_folder, relative_path, sha256, extraction, database,
 
 
 def import_cleared_folder(cleared_folder, database, storage, bucket_name, *,
-                          clock=None, version=PIPELINE_VERSION) -> ImportReport:
-    """Upload every supported cleared-folder file and its text.
+                          clock=None, version=PIPELINE_VERSION,
+                          ocr_engine=None) -> ImportReport:
+    """Upload every supported cleared-folder file, its text and OCR.
 
     Fingerprints and extractions are gathered first (both read-only), then each
-    file is imported in deterministic lexicographic order. One file's failure
-    never discards the work for the others. Returns a report of imported,
+    file is imported in deterministic lexicographic order. Scanned PDF pages
+    are OCR'd through ``ocr_engine`` (when configured) and stored with their
+    text and confidence; a scan with no engine configured is reported as a
+    failure rather than silently stored blank. One file's failure never
+    discards the work for the others. Returns a report of imported,
     already-imported, skipped and failed files; the folder and its files are
     never modified.
     """
@@ -444,7 +548,7 @@ def import_cleared_folder(cleared_folder, database, storage, bucket_name, *,
         try:
             outcome = _import_one(
                 folder, relative_path, fingerprint_result.sha256, extraction,
-                database, storage, bucket_name, clock, version,
+                database, storage, bucket_name, clock, version, ocr_engine,
             )
         except Exception as exc:  # noqa: BLE001 - one file never aborts others
             outcome = ImportFailure(
@@ -516,7 +620,7 @@ def _fake_database_with_migrations(migrations_dir):
 def main(argv=None) -> int:
     """Run the upload step from the command line."""
     parser = argparse.ArgumentParser(
-        description="Upload cleared-folder files to R2 and their text to D1 (P3-T3).",
+        description="Upload cleared-folder files to R2 and their text to D1 (P4-T1).",
     )
     parser.add_argument(
         "--cleared-folder",
@@ -550,7 +654,8 @@ def main(argv=None) -> int:
             database = _fake_database_with_migrations(config.migrations_dir)
             storage = InMemoryStorage()
             report = import_cleared_folder(
-                args.cleared_folder, database, storage, config.r2_bucket_name
+                args.cleared_folder, database, storage, config.r2_bucket_name,
+                ocr_engine=ocr.FakeOcrEngine(),
             )
             return _print_report(report, sys.stdout, sys.stderr)
 
@@ -603,7 +708,7 @@ def main(argv=None) -> int:
         )
         report = import_cleared_folder(
             args.cleared_folder, BoundDatabase(client, database_id), storage,
-            config.r2_bucket_name,
+            config.r2_bucket_name, ocr_engine=ocr.OcrmypdfOcrEngine(),
         )
         return _print_report(report, sys.stdout, sys.stderr)
     except setup_module.ConfigError as exc:

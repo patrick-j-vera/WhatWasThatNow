@@ -149,10 +149,27 @@ MBOX = (
 )
 
 
-def _import(folder, database, storage):
+def _import(folder, database, storage, ocr_engine=None):
     return upload.import_cleared_folder(
-        folder, database, storage, BUCKET, clock=lambda: FIXED_NOW
+        folder, database, storage, BUCKET, clock=lambda: FIXED_NOW,
+        ocr_engine=ocr_engine,
     )
+
+
+class RecordingOcrEngine:
+    """Deterministic OCR engine that records requests and returns fixed text."""
+
+    def __init__(self, text="OCR'd scanned page", confidence=0.91):
+        self.text = text
+        self.confidence = confidence
+        self.calls = []  # one entry per ocr_pages call: the page numbers asked
+
+    def ocr_pages(self, pdf_bytes, page_numbers):
+        self.calls.append(list(page_numbers))
+        return tuple(
+            upload.ocr.OcrResult(page_number, self.text, self.confidence)
+            for page_number in page_numbers
+        )
 
 
 # --------------------------------------------------------------------------
@@ -395,8 +412,9 @@ def test_sample_imports_and_second_run_adds_no_duplicates(database):
     transport = FakeS3Transport()
     storage = make_s3_storage(transport)
     before = _snapshot(SAMPLE)
+    engine = RecordingOcrEngine()
 
-    first = _import(SAMPLE, database, storage)
+    first = _import(SAMPLE, database, storage, engine)
     assert len(first.failures) == 0
     assert _count(database, "source_file") == 17  # 18 files, one genuine duplicate
     assert _count(database, "page") == 20  # 16 single-page + one 4-page thread
@@ -431,7 +449,7 @@ def test_sample_import_resumes_after_an_interrupted_upload(database):
     transport = FlakyS3Transport(fail_key)
     storage = make_s3_storage(transport)
 
-    first = _import(SAMPLE, database, storage)
+    first = _import(SAMPLE, database, storage, RecordingOcrEngine())
     assert len(first.failures) == 1
     assert "thread-launch-schedule.pdf" in first.failures[0].relative_path
     assert len(first.imported) == 16
@@ -462,6 +480,97 @@ def test_sample_import_resumes_after_an_interrupted_upload(database):
     }
     assert "failed" in upload_statuses
     assert "succeeded" in upload_statuses
+
+
+def test_scanned_page_receives_ocr_text_and_confidence(tmp_path, database):
+    scan = SAMPLE / "scan-launch-readiness-note.pdf"
+    _write(tmp_path / "scan.pdf", scan.read_bytes())
+    engine = RecordingOcrEngine(text="MARIGOLD CONSULTING", confidence=0.88)
+
+    report = _import(tmp_path, database, upload.InMemoryStorage(), engine)
+
+    assert len(report.imported) == 1
+    assert len(report.failures) == 0
+    rows = database.query("SELECT text, ocr_confidence FROM page")
+    assert rows == [{"text": "MARIGOLD CONSULTING", "ocr_confidence": 0.88}]
+    assert engine.calls == [[1]]
+    steps = {
+        row["step"]
+        for row in database.query("SELECT DISTINCT step FROM pipeline_run")
+    }
+    assert "ocr" in steps
+
+
+def test_digital_pdf_page_keeps_null_confidence(tmp_path, database):
+    digital = SAMPLE / "email-01-fieldstone-redlines.pdf"
+    _write(tmp_path / "digital.pdf", digital.read_bytes())
+    engine = RecordingOcrEngine()
+
+    report = _import(tmp_path, database, upload.InMemoryStorage(), engine)
+
+    assert len(report.imported) == 1
+    assert len(report.failures) == 0
+    row = database.query("SELECT text, ocr_confidence FROM page")[0]
+    assert row["ocr_confidence"] is None
+    assert "Fieldstone" in row["text"]
+    assert engine.calls == []  # no page needed OCR, so the engine was never asked
+
+
+def test_scanned_page_without_engine_fails_instead_of_silently_blank(
+    tmp_path, database
+):
+    scan = SAMPLE / "scan-launch-readiness-note.pdf"
+    _write(tmp_path / "scan.pdf", scan.read_bytes())
+
+    report = _import(tmp_path, database, upload.InMemoryStorage())  # no engine
+
+    assert len(report.imported) == 0
+    assert len(report.failures) == 1
+    assert "ocr" in report.failures[0].error
+    assert _count(database, "page") == 0
+    assert _count(database, "source_file") == 1  # fingerprint created the row
+
+
+def test_ocr_updates_a_page_stored_before_ocr_existed(tmp_path, database):
+    scan = SAMPLE / "scan-launch-readiness-note.pdf"
+    _write(tmp_path / "scan.pdf", scan.read_bytes())
+    engine = RecordingOcrEngine(text="recovered text", confidence=0.77)
+
+    # Simulate a pre-P4-T1 import that stored the scanned page with empty text,
+    # NULL confidence and no "ocr" step in the run log.
+    sha = _sha256(scan.read_bytes())
+    database.query(
+        "INSERT INTO source_file (sha256, filename, mime_type, storage_key,"
+        " page_count, imported_at) VALUES "
+        f"({upload._sql_literal(sha)}, 'scan.pdf', 'application/pdf', "
+        f"'files/{sha}', 1, '2026-12-05T12:00:00Z')"
+    )
+    source_file_id = database.query(
+        "SELECT id FROM source_file WHERE sha256 = " + upload._sql_literal(sha)
+    )[0]["id"]
+    database.query(
+        "INSERT INTO page (source_file_id, page_number, text, ocr_confidence)"
+        f" VALUES ({source_file_id}, 1, '', NULL)"
+    )
+    for step in ("fingerprint", "extract_text", "upload_object", "store_text"):
+        database.query(
+            "INSERT INTO pipeline_run (source_file_id, step, version, status)"
+            f" VALUES ({source_file_id}, {upload._sql_literal(step)}, "
+            f"'p3-t3', 'succeeded')"
+        )
+
+    report = _import(tmp_path, database, upload.InMemoryStorage(), engine)
+
+    assert len(report.imported) == 1
+    assert report.imported[0].resumed is True
+    assert len(report.failures) == 0
+    rows = database.query("SELECT text, ocr_confidence FROM page")
+    assert rows == [{"text": "recovered text", "ocr_confidence": 0.77}]
+    statuses = {
+        (row["step"], row["status"])
+        for row in database.query("SELECT step, status FROM pipeline_run")
+    }
+    assert ("ocr", "succeeded") in statuses
 
 
 # --------------------------------------------------------------------------
