@@ -1,0 +1,3 @@
+# Runtime dependencies for the ingest processing step, pinned so CI and
+# local runs agree.
+pypdfium2==5.15.2

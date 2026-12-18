@@ -92,6 +92,40 @@ reason goes to standard error and the remaining files are still fingerprinted.
 Symbolic links are skipped so a link cannot direct the reader outside the
 cleared folder.
 
+## Extracting text from the cleared folder
+
+The text-extraction step reads each supported file in the cleared folder
+strictly read-only and extracts its text:
+
+- Digital PDFs are read page by page with pypdfium2.
+- `.eml` email files are parsed with the standard `email` module.
+- `.mbox` containers are parsed with the standard `mailbox` module.
+
+Install the runtime dependency pinned in `requirements.txt` first (the
+development dependencies in `requirements-dev.txt` include it too):
+
+```sh
+python3 -m pip install -r requirements.txt
+```
+
+```sh
+python3 ingest/extract_text.py --cleared-folder cleared
+```
+
+The folder defaults to the repository's `cleared/` folder. It prints one JSON
+object per extracted file; each PDF page's `needs_ocr` flag is true when the
+page has no text layer or only a short stamp or header overlay (for example a
+scanned page), so those pages are passed to P4's OCR step instead of being
+guessed here. Email headers are decoded, duplicate headers are kept, and an
+HTML-only body is converted to plain text. Attached files are never treated as
+the message body, and a message with no inline body text is marked
+`is_empty`; a non-empty file with no recognizable email headers is reported as
+unreadable. The originals are never modified and symbolic links are skipped.
+Files with a type this step does not extract (anything other than PDF, `.eml`
+and `.mbox`) are reported as skipped without failing the run. A supported file
+that cannot be extracted (unreadable or malformed) is reported on standard
+error with a non-zero status, while the remaining files are still extracted.
+
 ## Checks
 
 Every pull request runs two GitHub Actions checks:
