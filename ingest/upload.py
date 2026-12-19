@@ -249,7 +249,14 @@ def _ocr_extraction(extraction, ocr_engine, folder, relative_path):
     if ocr_engine is None:
         raise RuntimeError("page(s) need OCR but no OCR engine is configured")
     pdf_bytes = (folder / relative_path).read_bytes()
-    return ocr_engine.ocr_pages(pdf_bytes, page_numbers)
+    results = tuple(ocr_engine.ocr_pages(pdf_bytes, page_numbers))
+    returned = [result.page_number for result in results]
+    if len(returned) != len(set(returned)) or set(returned) != set(page_numbers):
+        raise RuntimeError(
+            f"OCR engine returned results for pages {returned}, "
+            f"but pages {list(page_numbers)} were requested"
+        )
+    return results
 
 
 def _pages_from_extraction(extraction, ocr_results):
@@ -260,17 +267,36 @@ def _pages_from_extraction(extraction, ocr_results):
     extracted text with a ``NULL`` confidence, meaning it was not OCR'd.
     """
     if extraction.format == "pdf":
-        ocr_by_page = {result.page_number: result for result in ocr_results}
+        ocr_by_page = {}
+        for result in ocr_results:
+            if result.page_number in ocr_by_page:
+                raise RuntimeError(
+                    f"OCR returned more than one result for page "
+                    f"{result.page_number}"
+                )
+            ocr_by_page[result.page_number] = result
+        expected = {
+            page.page_number for page in extraction.pages if page.needs_ocr
+        }
+        missing = expected - set(ocr_by_page)
+        if missing:
+            raise RuntimeError(
+                f"OCR returned no result for needed page(s) {sorted(missing)}"
+            )
+        unexpected = set(ocr_by_page) - expected
+        if unexpected:
+            raise RuntimeError(
+                f"OCR returned results for page(s) {sorted(unexpected)} "
+                "that did not need OCR"
+            )
         return tuple(
             (
                 page.page_number,
-                ocr_by_page[page.page_number].text
-                if page.page_number in ocr_by_page
-                else page.text,
-                ocr_by_page[page.page_number].confidence
-                if page.page_number in ocr_by_page
-                else None,
+                ocr_by_page[page.page_number].text,
+                ocr_by_page[page.page_number].confidence,
             )
+            if page.needs_ocr
+            else (page.page_number, page.text, None)
             for page in extraction.pages
         )
     return tuple(

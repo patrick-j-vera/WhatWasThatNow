@@ -573,6 +573,55 @@ def test_ocr_updates_a_page_stored_before_ocr_existed(tmp_path, database):
     assert ("ocr", "succeeded") in statuses
 
 
+class PartialOcrEngine:
+    """Deterministic engine that omits results for requested pages."""
+
+    def ocr_pages(self, pdf_bytes, page_numbers):
+        return ()
+
+
+def test_partial_ocr_response_fails_and_can_be_retried(tmp_path, database):
+    scan = SAMPLE / "scan-launch-readiness-note.pdf"
+    _write(tmp_path / "scan.pdf", scan.read_bytes())
+    storage = upload.InMemoryStorage()
+
+    first = _import(tmp_path, database, storage, PartialOcrEngine())
+
+    assert len(first.imported) == 0
+    assert len(first.failures) == 1
+    assert "ocr" in first.failures[0].error
+    assert _count(database, "page") == 0
+    statuses = {
+        (row["step"], row["status"])
+        for row in database.query("SELECT step, status FROM pipeline_run")
+    }
+    assert ("ocr", "failed") in statuses
+    assert ("store_text", "succeeded") not in statuses
+
+    engine = RecordingOcrEngine(text="recovered text", confidence=0.77)
+    second = _import(tmp_path, database, storage, engine)
+
+    assert len(second.imported) == 1
+    assert len(second.failures) == 0
+    rows = database.query("SELECT text, ocr_confidence FROM page")
+    assert rows == [{"text": "recovered text", "ocr_confidence": 0.77}]
+
+
+def test_pages_from_extraction_rejects_missing_ocr_result():
+    extraction = upload.extract_text.FileExtraction(
+        relative_path="scan.pdf",
+        format="pdf",
+        pages=(
+            upload.extract_text.PageText(
+                page_number=1, text="", needs_ocr=True
+            ),
+        ),
+    )
+
+    with pytest.raises(RuntimeError):
+        upload._pages_from_extraction(extraction, ())
+
+
 # --------------------------------------------------------------------------
 # CLI error handling
 # --------------------------------------------------------------------------

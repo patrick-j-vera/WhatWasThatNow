@@ -131,6 +131,23 @@ class OcrmypdfOcrEngine:
         import ocrmypdf  # local import: only the real engine needs OCRmyPDF
 
         requested = list(page_numbers)
+        if not requested:
+            return ()
+
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(pdf_bytes)
+        try:
+            total_pages = len(pdf)
+        finally:
+            pdf.close()
+
+        for page_number in requested:
+            if not 1 <= page_number <= total_pages:
+                raise ValueError(
+                    f"page {page_number} is outside this {total_pages}-page PDF"
+                )
+
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
             input_path = directory / "input.pdf"
@@ -138,29 +155,34 @@ class OcrmypdfOcrEngine:
             sidecar_path = directory / "sidecar.txt"
             input_path.write_bytes(pdf_bytes)
 
-            # OCRmyPDF OCRs only the pages without a text layer and leaves the
-            # digital pages alone; the sidecar then holds the recognized text
-            # for those pages, separated by form feeds.
+            # Limit OCRmyPDF to the requested pages so already-digital pages are
+            # not rejected, and force OCR on those pages because P3-T2 also
+            # flags scanned pages carrying a short text stamp.
             ocrmypdf.ocr(
                 input_path,
                 output_path,
                 language=[self.language],
                 output_type="pdf",  # plain PDF output (section 5)
                 sidecar=str(sidecar_path),
+                pages=",".join(str(number) for number in sorted(set(requested))),
+                force_ocr=True,
                 jobs=1,
                 progress_bar=False,
             )
-            page_texts = split_sidecar_text(
-                sidecar_path.read_text(encoding="utf-8")
+            page_texts = sidecar_path.read_text(encoding="utf-8").split(
+                _SIDECAR_PAGE_SEPARATOR
             )
+            if len(page_texts) == total_pages + 1 and page_texts[-1] == "":
+                page_texts = page_texts[:-1]
+            if len(page_texts) != total_pages:
+                raise RuntimeError(
+                    "OCR sidecar text has "
+                    f"{len(page_texts)} page(s) for a {total_pages}-page PDF"
+                )
 
             results = []
             for page_number in requested:
-                text = (
-                    page_texts[page_number - 1]
-                    if page_number - 1 < len(page_texts)
-                    else ""
-                )
+                text = page_texts[page_number - 1]
                 results.append(
                     OcrResult(
                         page_number=page_number,

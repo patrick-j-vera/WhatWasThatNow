@@ -9,6 +9,7 @@ deterministic, offline and free of real data.
 import importlib.util
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -127,3 +128,78 @@ def test_fake_engine_returns_nothing_for_no_pages():
     engine = ocr.FakeOcrEngine()
 
     assert engine.ocr_pages(b"%PDF-fake", []) == ()
+
+# --------------------------------------------------------------------------
+# OcrmypdfOcrEngine (stubbed OCRmyPDF and pypdfium2)
+# --------------------------------------------------------------------------
+
+def _install_engine_stubs(monkeypatch, sidecar_text, total_pages=3):
+    calls = []
+
+    def fake_ocr(input_path, output_path, **kwargs):
+        calls.append(kwargs)
+        Path(kwargs["sidecar"]).write_text(sidecar_text, encoding="utf-8")
+
+    ocrmypdf_module = ModuleType("ocrmypdf")
+    ocrmypdf_module.ocr = fake_ocr
+    monkeypatch.setitem(sys.modules, "ocrmypdf", ocrmypdf_module)
+
+    pdfium_module = ModuleType("pypdfium2")
+
+    class PdfDocument:
+        def __init__(self, data):
+            self.data = data
+
+        def __len__(self):
+            return total_pages
+
+        def close(self):
+            pass
+
+    pdfium_module.PdfDocument = PdfDocument
+    monkeypatch.setitem(sys.modules, "pypdfium2", pdfium_module)
+    return calls
+
+
+def test_real_engine_limits_ocr_to_requested_pages_and_maps_sidecar(monkeypatch):
+    calls = _install_engine_stubs(
+        monkeypatch, "page one\fpage two\fpage three"
+    )
+    engine = ocr.OcrmypdfOcrEngine()
+    engine._page_confidence = lambda pdf_bytes, page_number, directory: 0.8
+
+    results = engine.ocr_pages(b"%PDF-fake", [3, 1])
+
+    assert [result.page_number for result in results] == [3, 1]
+    assert [result.text for result in results] == ["page three", "page one"]
+    assert all(result.confidence == 0.8 for result in results)
+    assert calls[0]["pages"] == "1,3"
+    assert calls[0]["force_ocr"] is True
+
+
+def test_real_engine_accepts_an_empty_final_sidecar_page(monkeypatch):
+    calls = _install_engine_stubs(monkeypatch, "page one\fpage two\f")
+    engine = ocr.OcrmypdfOcrEngine()
+    engine._page_confidence = lambda pdf_bytes, page_number, directory: 0.5
+
+    results = engine.ocr_pages(b"%PDF-fake", [3])
+
+    assert [result.text for result in results] == [""]
+    assert calls[0]["pages"] == "3"
+
+
+def test_real_engine_rejects_misaligned_sidecar(monkeypatch):
+    _install_engine_stubs(monkeypatch, "page one\fpage two", total_pages=3)
+    engine = ocr.OcrmypdfOcrEngine()
+    engine._page_confidence = lambda pdf_bytes, page_number, directory: 0.5
+
+    with pytest.raises(RuntimeError):
+        engine.ocr_pages(b"%PDF-fake", [1])
+
+
+def test_real_engine_skips_ocrmypdf_when_no_pages_requested(monkeypatch):
+    calls = _install_engine_stubs(monkeypatch, "")
+    engine = ocr.OcrmypdfOcrEngine()
+
+    assert engine.ocr_pages(b"%PDF-fake", []) == ()
+    assert calls == []
