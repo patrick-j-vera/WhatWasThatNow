@@ -511,6 +511,43 @@ def test_failed_detail_batch_rolls_back_and_resumes_without_duplicates(
     ).fetchone()[0] == 4
 
 
+def test_existing_identifier_with_different_case_and_padding_is_reused(
+    tmp_path, database
+):
+    eml_bytes = EML_TEXT.encode("utf-8")
+    _write(tmp_path / "note.eml", eml_bytes)
+    database.connection.execute(
+        "INSERT INTO identifier (type, value) VALUES "
+        "('email', '  PRIYA.NANDAKUMAR@Example.com  ')"
+    )
+    database.connection.commit()
+    existing_id = database.connection.execute(
+        "SELECT id FROM identifier"
+    ).fetchone()[0]
+
+    report = upload.import_cleared_folder(
+        tmp_path,
+        upload.InMemoryDatabase(database.connection),
+        upload.InMemoryStorage(),
+        BUCKET,
+        clock=lambda: FIXED_NOW,
+    )
+
+    assert len(report.failures) == 0
+    assert len(report.imported) == 1
+    rows = database.connection.execute(
+        "SELECT DISTINCT i.id FROM participant p "
+        "JOIN identifier i ON i.id = p.identifier_id "
+        "WHERE p.role IN ('author', 'sender')"
+    ).fetchall()
+    assert rows == [(existing_id,)]
+    count = database.connection.execute(
+        "SELECT COUNT(*) FROM identifier WHERE lower(trim(value)) = "
+        "'priya.nandakumar@example.com'"
+    ).fetchone()[0]
+    assert count == 1
+
+
 def test_existing_appearance_reconciles_missing_participants(database):
     _import_sample(database)
     upload_db = upload.InMemoryDatabase(database.connection)

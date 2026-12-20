@@ -444,12 +444,33 @@ def _participant_statements(details, communication_id_sql):
     statements = []
     for type_, value, role in roles:
         statements.append(_identifier_statement(type_, value))
+        normalized_value = (
+            "lower(trim(" + _sql_literal(value)
+            + ", ' ' || char(9) || char(10) || char(13)))"
+        )
+        if type_ == "phone":
+            identifier_key = (
+                "ltrim(replace(replace(replace(replace("
+                + normalized_value + ", ' ', ''), '-', ''), '(', ''), ')', ''), '+')"
+            )
+            stored_key = (
+                "ltrim(replace(replace(replace(replace("
+                "lower(trim(value, ' ' || char(9) || char(10) || char(13))), "
+                "' ', ''), '-', ''), '(', ''), ')', ''), '+')"
+            )
+        else:
+            identifier_key = normalized_value
+            stored_key = (
+                "lower(trim(value, ' ' || char(9) || char(10) "
+                "|| char(13)))"
+            )
         statements.append(
             "INSERT INTO participant (communication_id, identifier_id, role) "
             "VALUES ("
             + communication_id_sql + ", "
             + "(SELECT id FROM identifier WHERE type = "
-            + _sql_literal(type_) + " AND value = " + _sql_literal(value) + "), "
+            + _sql_literal(type_) + " AND " + stored_key + " = "
+            + identifier_key + "), "
             + _sql_literal(role) + ") ON CONFLICT DO NOTHING"
         )
     return statements
