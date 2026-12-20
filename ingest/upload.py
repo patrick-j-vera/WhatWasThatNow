@@ -414,43 +414,45 @@ def _latest_step_statuses(database, source_file_id):
 # P4-T2 detail writes (communication, identifier, participant)
 # --------------------------------------------------------------------------
 
-def _identifier_id(database, type_, value):
-    """Return the identifier row id for ``(type, value)``, reusing it if present.
-
-    Email and phone values are always stored canonical (trimmed and lower-case
-    for email, E.164 for phone), so an exact ``(type, value)`` lookup is
-    consistent with the partial unique index; an identifier already used by
-    another communication is reused rather than duplicated.
-    """
-    rows = database.query(
-        "SELECT id FROM identifier WHERE type = " + _sql_literal(type_)
-        + " AND value = " + _sql_literal(value)
-    )
-    if rows:
-        return rows[0]["id"]
-    inserted = database.query(
+def _identifier_statement(type_, value):
+    """Return an idempotent insert of one identifier into its table."""
+    return (
         "INSERT INTO identifier (type, value) VALUES ("
-        + _sql_literal(type_) + ", " + _sql_literal(value) + ") RETURNING id"
+        + _sql_literal(type_) + ", " + _sql_literal(value) + ")"
+        " ON CONFLICT DO NOTHING"
     )
-    return inserted[0]["id"]
 
 
-def _participant_roles(details):
-    """Yield ``(identifier_type, value, role)`` for one communication.
+def _participant_statements(details, communication_id_sql):
+    """Return identifier and participant inserts for one communication.
 
     The ``From`` party is both author and sender; each To/Cc/Bcc recipient gets
     its own role. An unknown party (for example a document with no sender) is
     simply absent, never a placeholder identifier (RULE-3).
     """
+    roles = []
     if details.sender is not None:
-        yield ("email", details.sender, "author")
-        yield ("email", details.sender, "sender")
+        roles.append(("email", details.sender, "author"))
+        roles.append(("email", details.sender, "sender"))
     for address in details.to:
-        yield ("email", address, "to")
+        roles.append(("email", address, "to"))
     for address in details.cc:
-        yield ("email", address, "cc")
+        roles.append(("email", address, "cc"))
     for address in details.bcc:
-        yield ("email", address, "bcc")
+        roles.append(("email", address, "bcc"))
+
+    statements = []
+    for type_, value, role in roles:
+        statements.append(_identifier_statement(type_, value))
+        statements.append(
+            "INSERT INTO participant (communication_id, identifier_id, role) "
+            "VALUES ("
+            + communication_id_sql + ", "
+            + "(SELECT id FROM identifier WHERE type = "
+            + _sql_literal(type_) + " AND value = " + _sql_literal(value) + "), "
+            + _sql_literal(role) + ") ON CONFLICT DO NOTHING"
+        )
+    return statements
 
 
 def _store_details(database, source_file_id):
@@ -461,10 +463,10 @@ def _store_details(database, source_file_id):
     communication placed at its page; a non-email document page becomes a
     ``letter`` communication carrying only its document date and Bates number.
 
-    Writes are idempotent so a resumed run never duplicates a row: a placement
-    is skipped once an appearance row exists for that file and position,
-    identifiers are looked up before insert, and participant rows use the
-    composite primary key.
+    Each page's rows are written in one atomic batch, so a failed write leaves
+    no partial communication, appearance or participant set behind. A page
+    whose appearance already exists is reconciled by inserting any missing
+    participant rows instead of being skipped wholesale.
     """
     pages = database.query(
         "SELECT page_number, text FROM page WHERE source_file_id = "
@@ -477,11 +479,15 @@ def _store_details(database, source_file_id):
             continue
         existing = database.query(
             "SELECT communication_id FROM appearance WHERE source_file_id = "
-            f"{source_file_id} AND position = {page_number}"
+            f"{source_file_id} AND position = {page_number} ORDER BY id LIMIT 1"
         )
         if existing:
+            communication_id = existing[0]["communication_id"]
+            statements = _participant_statements(details, str(communication_id))
+            if statements:
+                database.batch(statements)
             continue
-        inserted = database.query(
+        statements = [
             "INSERT INTO communication (kind, subject, sent_at, "
             "sent_at_precision, time_zone, document_date, bates_number) "
             "VALUES ("
@@ -491,24 +497,21 @@ def _store_details(database, source_file_id):
             + _sql_literal(details.sent_at_precision) + ", "
             + _nullable_sql(details.time_zone) + ", "
             + _nullable_sql(details.document_date) + ", "
-            + _nullable_sql(details.bates_number) + ") RETURNING id"
-        )
-        communication_id = inserted[0]["id"]
-        database.query(
+            + _nullable_sql(details.bates_number) + ")",
             "INSERT INTO appearance (communication_id, source_file_id, "
             "start_page, start_offset, end_page, end_offset, position, "
             "is_quoted) VALUES ("
-            f"{communication_id}, {source_file_id}, {page_number}, 0, "
-            f"{page_number}, {len(page['text'])}, {page_number}, 0)"
+            "last_insert_rowid(), "
+            f"{source_file_id}, {page_number}, 0, {page_number}, "
+            f"{len(page['text'])}, {page_number}, 0)",
+        ]
+        communication_id_sql = (
+            "(SELECT communication_id FROM appearance WHERE source_file_id = "
+            f"{source_file_id} AND position = {page_number} "
+            "ORDER BY id DESC LIMIT 1)"
         )
-        for type_, value, role in _participant_roles(details):
-            identifier_id = _identifier_id(database, type_, value)
-            database.query(
-                "INSERT INTO participant (communication_id, identifier_id, "
-                "role) VALUES ("
-                f"{communication_id}, {identifier_id}, {_sql_literal(role)})"
-                " ON CONFLICT DO NOTHING"
-            )
+        statements.extend(_participant_statements(details, communication_id_sql))
+        database.batch(statements)
 
 
 # --------------------------------------------------------------------------

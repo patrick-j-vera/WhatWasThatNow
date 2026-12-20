@@ -419,3 +419,120 @@ def test_file_imported_before_details_gains_details_on_rerun(tmp_path, database)
         )
     }
     assert "store_details" in steps
+
+
+def test_parse_sent_date_derives_time_zone_from_named_or_commented_offset():
+    assert extract_details.parse_sent_date(
+        "Thu, 12 Nov 2026 09:14:00 -0500 (EST)"
+    ) == ("2026-11-12T09:14:00-05:00", "second", "-0500")
+    assert extract_details.parse_sent_date(
+        "Thu, 12 Nov 2026 09:14:00 EST"
+    ) == ("2026-11-12T09:14:00-05:00", "second", "-0500")
+    assert extract_details.parse_sent_date(
+        "Thu, 12 Nov 2026 09:14:00"
+    ) == ("2026-11-12T09:14:00", "second", None)
+
+
+def test_extract_document_date_rejects_invalid_days_and_inline_or_ambiguous_dates():
+    assert extract_details.extract_document_date("32 NOVEMBER 2026") is None
+    assert extract_details.extract_document_date("00 NOVEMBER 2026") is None
+    assert extract_details.extract_document_date(
+        "Our call on 15 October 2026 is still on."
+    ) is None
+    assert extract_details.extract_document_date(
+        "NOTE\n20 NOVEMBER 2026\n23 NOVEMBER 2026\n"
+    ) is None
+    assert extract_details.extract_document_date(
+        "\n" * 10 + "20 NOVEMBER 2026\n"
+    ) is None
+
+
+def test_email_without_from_and_after_leading_stamp_is_parsed_as_email():
+    text = (
+        "BATES 000123\n"
+        "To: Mara Chen-Fernandez <mara.chen-fernandez@example.com>\n"
+        "Subject: Without From\n"
+        "Date: Thu, 12 Nov 2026 09:14:00 -0500 (EST)\n"
+        "\n"
+        "Body.\n"
+    )
+    details = extract_details.parse_details(text)
+
+    assert details.kind == "email"
+    assert details.subject == "Without From"
+    assert details.sent_at == "2026-11-12T09:14:00-05:00"
+    assert details.time_zone == "-0500"
+    assert details.sender is None
+    assert details.to == ("mara.chen-fernandez@example.com",)
+    assert details.bates_number == "000123"
+
+
+def test_failed_detail_batch_rolls_back_and_resumes_without_duplicates(
+    tmp_path, database
+):
+    eml_bytes = EML_TEXT.encode("utf-8")
+    _write(tmp_path / "note.eml", eml_bytes)
+    upload_db = upload.InMemoryDatabase(database.connection)
+    database.connection.execute(
+        "CREATE TRIGGER fail_participant BEFORE INSERT ON participant "
+        "WHEN NEW.role = 'to' BEGIN SELECT RAISE(ABORT, 'simulated'); END"
+    )
+    database.connection.commit()
+
+    failed = upload.import_cleared_folder(
+        tmp_path, upload_db, upload.InMemoryStorage(), BUCKET,
+        clock=lambda: FIXED_NOW,
+    )
+    assert len(failed.failures) == 1
+    assert "store_details" in failed.failures[0].error
+    assert database.connection.execute(
+        "SELECT COUNT(*) FROM communication"
+    ).fetchone()[0] == 0
+    assert database.connection.execute(
+        "SELECT COUNT(*) FROM appearance"
+    ).fetchone()[0] == 0
+    assert database.connection.execute(
+        "SELECT COUNT(*) FROM identifier"
+    ).fetchone()[0] == 0
+
+    database.connection.execute("DROP TRIGGER fail_participant")
+    database.connection.commit()
+    resumed = upload.import_cleared_folder(
+        tmp_path, upload_db, upload.InMemoryStorage(), BUCKET,
+        clock=lambda: FIXED_NOW,
+    )
+    assert len(resumed.failures) == 0
+    assert len(resumed.imported) == 1
+    assert database.connection.execute(
+        "SELECT COUNT(*) FROM communication"
+    ).fetchone()[0] == 1
+    assert database.connection.execute(
+        "SELECT COUNT(*) FROM participant"
+    ).fetchone()[0] == 4
+
+
+def test_existing_appearance_reconciles_missing_participants(database):
+    _import_sample(database)
+    upload_db = upload.InMemoryDatabase(database.connection)
+    communication_id = database.connection.execute(
+        "SELECT communication_id FROM appearance ORDER BY id LIMIT 1"
+    ).fetchone()[0]
+    database.connection.execute(
+        "DELETE FROM participant WHERE communication_id = ?", (communication_id,)
+    )
+    database.connection.commit()
+    source_file_id = database.connection.execute(
+        "SELECT source_file_id FROM appearance WHERE communication_id = ?",
+        (communication_id,),
+    ).fetchone()[0]
+
+    upload._store_details(upload_db, source_file_id)
+
+    count = database.connection.execute(
+        "SELECT COUNT(*) FROM participant WHERE communication_id = ?",
+        (communication_id,),
+    ).fetchone()[0]
+    assert count > 0
+    assert database.connection.execute(
+        "SELECT COUNT(*) FROM communication"
+    ).fetchone()[0] == 20

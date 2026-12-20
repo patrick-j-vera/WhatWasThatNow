@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date
 from email.utils import getaddresses, parsedate_to_datetime
 
 # Header names this module recognizes in extracted text. P3-T2 renders these
@@ -59,8 +60,13 @@ _HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 
-# A document date written as "20 NOVEMBER 2026": day, month name, year.
-_DOCUMENT_DATE_RE = re.compile(r"\b(\d{1,2})[ \t]+([A-Za-z]{3,9})[ \t]+(\d{4})\b")
+# A document date written as "20 NOVEMBER 2026": day, month name, year, on a
+# short standalone line near the top of the document.
+_DOCUMENT_DATE_RE = re.compile(
+    r"^[ \t]*(\d{1,2})[ \t]+([A-Za-z]{3,9})[ \t]+(\d{4})[ \t]*[.,]?[ \t]*$"
+)
+_DOCUMENT_DATE_TOP_LINES = 10
+_HEADER_SEARCH_LINES = 20
 
 # A Bates number: either a "BATES" label followed by a stamp, or a run of two
 # or more uppercase letters and then at least four digits, with an optional
@@ -120,18 +126,29 @@ class ParsedDetails:
 
 
 def _split_headers_and_body(text: str) -> tuple[dict[str, list[str]], str]:
-    """Return the leading header block as ``{name: [values]}`` plus the body.
+    """Return the located header block as ``{name: [values]}`` plus the body.
 
-    The header block is the run of ``Name: value`` lines at the top of the
-    text. A line that matches a known header name starts (or continues) a
-    header; a blank line ends the block (the ``.eml``/``.mbox`` rendering has
+    The header block is a run of ``Name: value`` lines near the top of the
+    text, found even when leading non-header lines (for example a Bates stamp)
+    precede it. A line that matches a known header name starts (or continues)
+    a header; a blank line ends the block (the ``.eml``/``.mbox`` rendering has
     one); a non-blank line that is not a known header and is not a wrapped
     continuation of an address header also ends the block and begins the body
-    (PDF pages have no blank line between the last header and the body).
+    (PDF pages have no blank line between the last header and the body). Any
+    leading lines before the header block are kept in the body.
     """
     lines = text.split("\n")
+    start = None
+    for line_index, line in enumerate(lines[:_HEADER_SEARCH_LINES]):
+        if _HEADER_RE.match(line):
+            start = line_index
+            break
+    if start is None:
+        return {}, text
+
+    preamble = lines[:start]
     ordered: list[tuple[str, str]] = []
-    index = 0
+    index = start
     name: str | None = None
     value: str | None = None
     while index < len(lines):
@@ -145,10 +162,8 @@ def _split_headers_and_body(text: str) -> tuple[dict[str, list[str]], str]:
             index += 1
             continue
         if name is None:
-            # No header has begun: the text is not an email-shaped unit.
             break
         if line.strip() == "":
-            # A blank line ends the header block; the body follows it.
             ordered.append((name, value if value is not None else ""))
             name = None
             value = None
@@ -158,11 +173,9 @@ def _split_headers_and_body(text: str) -> tuple[dict[str, list[str]], str]:
             line.startswith("<")
             or (value if value is not None else "").rstrip().endswith(",")
         ):
-            # A wrapped address-list line continues the current header value.
             value = (value if value is not None else "") + " " + line.strip()
             index += 1
             continue
-        # The header block has ended; this line begins the body.
         ordered.append((name, value if value is not None else ""))
         name = None
         value = None
@@ -173,7 +186,7 @@ def _split_headers_and_body(text: str) -> tuple[dict[str, list[str]], str]:
     headers: dict[str, list[str]] = {}
     for header_name, header_value in ordered:
         headers.setdefault(header_name, []).append(header_value)
-    return headers, "\n".join(lines[index:])
+    return headers, "\n".join(preamble + lines[index:])
 
 
 def canonical_email_addresses(value: str) -> tuple[str, ...]:
@@ -201,42 +214,62 @@ def parse_sent_date(value: str | None) -> tuple[str | None, str, str | None]:
     """Return ``(sent_at, precision, time_zone)`` for one Date/Sent header.
 
     A full timestamp is normalized to ISO 8601 (``2026-11-12T09:14:00-05:00``)
-    with precision ``second``; its trailing numeric offset becomes the time
-    zone (``-0500``). A missing, blank or unparseable value is unknown, not
+    with precision ``second``; its UTC offset becomes the numeric time zone
+    (``-0500``). A missing, blank or unparseable value is unknown, not
     guessed: ``(None, "unknown", None)``.
     """
     if value is None or not value.strip():
         return None, "unknown", None
     text = value.strip()
-    offset_match = re.search(r"([+-]\d{4})[ \t]*$", text)
-    time_zone = offset_match.group(1) if offset_match else None
     try:
         parsed = parsedate_to_datetime(text)
     except (TypeError, ValueError, OverflowError):
         parsed = None
     if parsed is None:
         return None, "unknown", None
+    offset = parsed.utcoffset()
+    if offset is None:
+        time_zone = None
+    else:
+        seconds = int(offset.total_seconds())
+        sign = "-" if seconds < 0 else "+"
+        seconds = abs(seconds)
+        time_zone = f"{sign}{seconds // 3600:02d}{(seconds % 3600) // 60:02d}"
     return parsed.isoformat(), "second", time_zone
 
 
 def extract_document_date(text: str) -> str | None:
-    """Return the first full ``day MONTH year`` date as ISO ``YYYY-MM-DD``.
+    """Return a standalone ``day MONTH year`` line near the top as ISO date.
 
     Only non-email documents carry a document date; RULE-4 keeps it separate
-    from the sent date. A date whose month name is not recognized, or that has
-    no such full date at all, is returned as ``None`` (unknown), never guessed.
+    from the sent date. The date must be the whole content of a short line in
+    the top lines of the document, so a date mentioned in body prose is not
+    mistaken for the document date. A date with an unknown month or invalid
+    calendar day is ignored, and more than one distinct candidate near the top
+    is ambiguous and yields ``None`` (unknown), never guessed.
     """
     if not text:
         return None
-    match = _DOCUMENT_DATE_RE.search(text)
-    if match is None:
+    candidates: list[str] = []
+    for line in text.split("\n")[:_DOCUMENT_DATE_TOP_LINES]:
+        match = _DOCUMENT_DATE_RE.match(line)
+        if match is None:
+            continue
+        day = int(match.group(1))
+        month = _MONTH_NUMBERS.get(match.group(2).lower())
+        year = int(match.group(3))
+        if month is None:
+            continue
+        try:
+            date(year, month, day)
+        except ValueError:
+            continue
+        value = f"{year:04d}-{month:02d}-{day:02d}"
+        if value not in candidates:
+            candidates.append(value)
+    if len(candidates) != 1:
         return None
-    day = int(match.group(1))
-    month = _MONTH_NUMBERS.get(match.group(2).lower())
-    year = int(match.group(3))
-    if month is None:
-        return None
-    return f"{year:04d}-{month:02d}-{day:02d}"
+    return candidates[0]
 
 
 def extract_bates_number(text: str) -> str | None:
@@ -314,14 +347,15 @@ def _document_details(text: str) -> ParsedDetails:
 def parse_details(text: str) -> ParsedDetails | None:
     """Parse one extracted text unit into its communication details.
 
-    A unit whose text carries a ``From`` header is an email; its headers are
-    parsed into subject, sent date, time zone, sender and recipients. Any other
-    non-empty text is treated as a document with only a document date and
-    Bates number to recover. Blank text yields ``None`` (nothing to store).
+    A unit whose text carries a recognized email header block is an email; its
+    headers are parsed into subject, sent date, time zone, sender and
+    recipients. Any other non-empty text is treated as a document with only a
+    document date and Bates number to recover. Blank text yields ``None``
+    (nothing to store).
     """
     if not text or not text.strip():
         return None
     headers, body = _split_headers_and_body(text)
-    if headers.get("from"):
+    if headers:
         return _email_details(headers, body)
     return _document_details(text)
