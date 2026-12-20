@@ -15,10 +15,12 @@ into ``identifier`` and ``participant``, logging every processing step in
 The import is idempotent and resumable:
 
 * Idempotent - a second run over the same folder adds no duplicate
-  ``source_file`` rows (the SHA-256 lookup plus the unique constraint) and no
+  ``source_file`` rows (the SHA-256 lookup plus the unique constraint), no
   duplicate R2 objects (the storage key is the SHA-256, so identical content
   always lands on the same key; two files with the same bytes - for example a
-  genuine duplicate - share one row and one object).
+  genuine duplicate - share one row and one object), and no duplicate
+  ``communication``, ``identifier`` or ``participant`` rows, because a file
+  whose ``store_details`` step already succeeded is left untouched.
 * Resumable - every step is written to ``pipeline_run`` as pending, running,
   succeeded or failed. An interrupted run leaves its incomplete steps behind;
   the next run continues each file from its first step that is not yet
@@ -790,7 +792,10 @@ def _fake_database_with_migrations(migrations_dir):
 def main(argv=None) -> int:
     """Run the upload step from the command line."""
     parser = argparse.ArgumentParser(
-        description="Upload cleared-folder files to R2 and their text to D1 (P4-T1).",
+        description=(
+            "Import cleared-folder files into R2 and their text and details "
+            "into D1 (P3-T3 through P4-T2)."
+        ),
     )
     parser.add_argument(
         "--cleared-folder",

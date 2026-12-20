@@ -45,7 +45,7 @@ SUPPORTED_SUFFIXES = (PDF_SUFFIX, EML_SUFFIX, MBOX_SUFFIX)
 # only a stamp or header overlay, not as a digital page.
 _MIN_TEXT_LAYER_CHARS = 20
 
-# Headers kept in extracted email text; P4-T2 later turns these into fields.
+# Headers kept in extracted email text; P4-T2 parses these into fields.
 _EMAIL_HEADERS = (
     "From",
     "To",
@@ -64,7 +64,7 @@ class PageText:
 
     page_number: int  # 1-based page number within the PDF
     text: str
-    needs_ocr: bool  # True when the page has no usable text layer (P4 will OCR it)
+    needs_ocr: bool  # True when the page has no usable text layer (P4-T1 OCRs it)
 
 
 @dataclass(frozen=True)

@@ -573,3 +573,24 @@ def test_existing_appearance_reconciles_missing_participants(database):
     assert database.connection.execute(
         "SELECT COUNT(*) FROM communication"
     ).fetchone()[0] == 20
+
+
+def test_bates_number_is_persisted_on_the_communication(tmp_path, database):
+    text = EML_TEXT + "BATES 000123\n"
+    eml_bytes = text.encode("utf-8")
+    _write(tmp_path / "stamped.eml", eml_bytes)
+
+    report = upload.import_cleared_folder(
+        tmp_path,
+        upload.InMemoryDatabase(database.connection),
+        upload.InMemoryStorage(),
+        BUCKET,
+        clock=lambda: FIXED_NOW,
+    )
+
+    assert len(report.failures) == 0
+    assert len(report.imported) == 1
+    rows = database.connection.execute(
+        "SELECT subject, bates_number FROM communication WHERE kind = 'email'"
+    ).fetchall()
+    assert rows == [("Launch note", "000123")]
