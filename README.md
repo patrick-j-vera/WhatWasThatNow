@@ -4,7 +4,7 @@ See who said what, and when.
 
 WhatWasThatNow loads a whole document record, then answers questions as you would an AI chat assistant, with every answer drawn from those documents and citing its source: who said what, to whom, when, and whether the account changed.
 
-Status: early work in progress at phase P4 (OCR).
+Status: early work in progress at phase P4 (OCR and details).
 
 This repository contains only invented sample data; real documents never belong in it.
 
@@ -133,8 +133,12 @@ extracted text in D1, recording every processing step in the `pipeline_run`
 table. Scanned PDF pages (the pages the text-extraction step flags
 `needs_ocr`) are OCR'd and stored with their recognized text and a confidence
 value in `page.ocr_confidence`; every other page keeps a `NULL` confidence. It
-builds on the fingerprint and text-extraction steps above, so it never opens
-an original for writing:
+then parses each extracted text unit into a `communication` (kind, subject,
+sent date and precision, time zone, document date and Bates number) and the
+sender and recipients into `identifier` and `participant` rows, so an email's
+`From` party is recorded as both `author` and `sender` and its To/Cc/Bcc
+parties as `to`/`cc`/`bcc`. It builds on the fingerprint and text-extraction
+steps above, so it never opens an original for writing:
 
 ```sh
 python3 ingest/upload.py --config config/setup.conf --cleared-folder cleared
@@ -153,7 +157,9 @@ The import is idempotent and resumable:
 - A second run adds no duplicate `source_file` rows (deduplicated by SHA-256)
   and no duplicate R2 objects (the object key is derived from the SHA-256, so
   identical content always lands on the same key; two files with identical
-  bytes share one row and one object).
+  bytes share one row and one object). It also adds no duplicate
+  `communication`, `identifier` or `participant` rows, because a file whose
+  `store_details` step already succeeded is left untouched.
 - Every step is recorded in `pipeline_run` as `pending`, `running`,
   `succeeded` or `failed`; an interrupted run resumes each file from its first
   incomplete step without corrupting or duplicating state.
