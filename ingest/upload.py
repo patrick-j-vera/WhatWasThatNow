@@ -1,21 +1,26 @@
-"""P4-T1: upload cleared-folder files to R2 and their text to D1.
+"""Import cleared-folder files into R2 and D1 (P3-T3 through P4-T2).
 
 Builds on P3-T1 (``ingest/fingerprint.py``), P3-T2
-(``ingest/extract_text.py``) and P4-T1 (``ingest/ocr.py``): for every
-supported file in the cleared folder it stores the original bytes in R2 under
-a content-addressed key derived from the file's SHA-256, records one
-``source_file`` row and one ``page`` row per extracted text unit, OCRs the
-scanned pages (the pages P3-T2 flags ``needs_ocr``) and records each OCR'd
-page's text and confidence, and logs every processing step in
+(``ingest/extract_text.py``), P4-T1 (``ingest/ocr.py``) and P4-T2
+(``ingest/extract_details.py``): for every supported file in the cleared
+folder it stores the original bytes in R2 under a content-addressed key
+derived from the file's SHA-256, records one ``source_file`` row and one
+``page`` row per extracted text unit, OCRs the scanned pages (the pages P3-T2
+flags ``needs_ocr``) and records each OCR'd page's text and confidence, then
+extracts each communication's kind, subject, sent date, time zone, document
+date and Bates number into ``communication`` and the sender and recipients
+into ``identifier`` and ``participant``, logging every processing step in
 ``pipeline_run``.
 
 The import is idempotent and resumable:
 
 * Idempotent - a second run over the same folder adds no duplicate
-  ``source_file`` rows (the SHA-256 lookup plus the unique constraint) and no
+  ``source_file`` rows (the SHA-256 lookup plus the unique constraint), no
   duplicate R2 objects (the storage key is the SHA-256, so identical content
   always lands on the same key; two files with the same bytes - for example a
-  genuine duplicate - share one row and one object).
+  genuine duplicate - share one row and one object), and no duplicate
+  ``communication``, ``identifier`` or ``participant`` rows, because a file
+  whose ``store_details`` step already succeeded is left untouched.
 * Resumable - every step is written to ``pipeline_run`` as pending, running,
   succeeded or failed. An interrupted run leaves its incomplete steps behind;
   the next run continues each file from its first step that is not yet
@@ -49,29 +54,33 @@ _SCRIPTS_DIR = _INGEST_DIR.parent / "scripts"
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+import extract_details  # noqa: E402  (local ingest module)
 import extract_text  # noqa: E402  (local ingest module)
 import fingerprint  # noqa: E402  (local ingest module)
 import ocr  # noqa: E402  (local ingest module)
 
-PIPELINE_VERSION = "p4-t1"
+PIPELINE_VERSION = "p4-t2"
 
 STEP_FINGERPRINT = "fingerprint"
 STEP_EXTRACT_TEXT = "extract_text"
 STEP_OCR = "ocr"
 STEP_UPLOAD_OBJECT = "upload_object"
 STEP_STORE_TEXT = "store_text"
+STEP_STORE_DETAILS = "store_details"
 STEPS = (
     STEP_FINGERPRINT,
     STEP_EXTRACT_TEXT,
     STEP_OCR,
     STEP_UPLOAD_OBJECT,
     STEP_STORE_TEXT,
+    STEP_STORE_DETAILS,
 )
 _STEPS_AFTER_FINGERPRINT = (
     STEP_EXTRACT_TEXT,
     STEP_OCR,
     STEP_UPLOAD_OBJECT,
     STEP_STORE_TEXT,
+    STEP_STORE_DETAILS,
 )
 
 _MIME_TYPES = {
@@ -219,6 +228,11 @@ def _utc_now() -> datetime:
 def _sql_literal(value) -> str:
     """Quote ``value`` as a SQL string literal, escaping embedded quotes."""
     return "'" + str(value).replace("'", "''") + "'"
+
+
+def _nullable_sql(value) -> str:
+    """Return the SQL literal for ``value`` (``NULL`` when it is ``None``)."""
+    return "NULL" if value is None else _sql_literal(value)
 
 
 def _page_count(extraction) -> int:
@@ -399,6 +413,131 @@ def _latest_step_statuses(database, source_file_id):
 
 
 # --------------------------------------------------------------------------
+# P4-T2 detail writes (communication, identifier, participant)
+# --------------------------------------------------------------------------
+
+def _identifier_statement(type_, value):
+    """Return an idempotent insert of one identifier into its table."""
+    return (
+        "INSERT INTO identifier (type, value) VALUES ("
+        + _sql_literal(type_) + ", " + _sql_literal(value) + ")"
+        " ON CONFLICT DO NOTHING"
+    )
+
+
+def _participant_statements(details, communication_id_sql):
+    """Return identifier and participant inserts for one communication.
+
+    The ``From`` party is both author and sender; each To/Cc/Bcc recipient gets
+    its own role. An unknown party (for example a document with no sender) is
+    simply absent, never a placeholder identifier (RULE-3).
+    """
+    roles = []
+    if details.sender is not None:
+        roles.append(("email", details.sender, "author"))
+        roles.append(("email", details.sender, "sender"))
+    for address in details.to:
+        roles.append(("email", address, "to"))
+    for address in details.cc:
+        roles.append(("email", address, "cc"))
+    for address in details.bcc:
+        roles.append(("email", address, "bcc"))
+
+    statements = []
+    for type_, value, role in roles:
+        statements.append(_identifier_statement(type_, value))
+        normalized_value = (
+            "lower(trim(" + _sql_literal(value)
+            + ", ' ' || char(9) || char(10) || char(13)))"
+        )
+        if type_ == "phone":
+            identifier_key = (
+                "ltrim(replace(replace(replace(replace("
+                + normalized_value + ", ' ', ''), '-', ''), '(', ''), ')', ''), '+')"
+            )
+            stored_key = (
+                "ltrim(replace(replace(replace(replace("
+                "lower(trim(value, ' ' || char(9) || char(10) || char(13))), "
+                "' ', ''), '-', ''), '(', ''), ')', ''), '+')"
+            )
+        else:
+            identifier_key = normalized_value
+            stored_key = (
+                "lower(trim(value, ' ' || char(9) || char(10) "
+                "|| char(13)))"
+            )
+        statements.append(
+            "INSERT INTO participant (communication_id, identifier_id, role) "
+            "VALUES ("
+            + communication_id_sql + ", "
+            + "(SELECT id FROM identifier WHERE type = "
+            + _sql_literal(type_) + " AND " + stored_key + " = "
+            + identifier_key + "), "
+            + _sql_literal(role) + ") ON CONFLICT DO NOTHING"
+        )
+    return statements
+
+
+def _store_details(database, source_file_id):
+    """Create communication, identifier and participant rows for one file.
+
+    Reads the file's stored page text (already OCR'd where needed) and parses
+    each page with ``ingest/extract_details.py``. Each email page becomes one
+    communication placed at its page; a non-email document page becomes a
+    ``letter`` communication carrying only its document date and Bates number.
+
+    Each page's rows are written in one atomic batch, so a failed write leaves
+    no partial communication, appearance or participant set behind. A page
+    whose appearance already exists is reconciled by inserting any missing
+    participant rows instead of being skipped wholesale.
+    """
+    pages = database.query(
+        "SELECT page_number, text FROM page WHERE source_file_id = "
+        f"{source_file_id} ORDER BY page_number"
+    )
+    for page in pages:
+        page_number = page["page_number"]
+        details = extract_details.parse_details(page["text"])
+        if details is None:
+            continue
+        existing = database.query(
+            "SELECT communication_id FROM appearance WHERE source_file_id = "
+            f"{source_file_id} AND position = {page_number} ORDER BY id LIMIT 1"
+        )
+        if existing:
+            communication_id = existing[0]["communication_id"]
+            statements = _participant_statements(details, str(communication_id))
+            if statements:
+                database.batch(statements)
+            continue
+        statements = [
+            "INSERT INTO communication (kind, subject, sent_at, "
+            "sent_at_precision, time_zone, document_date, bates_number) "
+            "VALUES ("
+            + _sql_literal(details.kind) + ", "
+            + _nullable_sql(details.subject) + ", "
+            + _nullable_sql(details.sent_at) + ", "
+            + _sql_literal(details.sent_at_precision) + ", "
+            + _nullable_sql(details.time_zone) + ", "
+            + _nullable_sql(details.document_date) + ", "
+            + _nullable_sql(details.bates_number) + ")",
+            "INSERT INTO appearance (communication_id, source_file_id, "
+            "start_page, start_offset, end_page, end_offset, position, "
+            "is_quoted) VALUES ("
+            "last_insert_rowid(), "
+            f"{source_file_id}, {page_number}, 0, {page_number}, "
+            f"{len(page['text'])}, {page_number}, 0)",
+        ]
+        communication_id_sql = (
+            "(SELECT communication_id FROM appearance WHERE source_file_id = "
+            f"{source_file_id} AND position = {page_number} "
+            "ORDER BY id DESC LIMIT 1)"
+        )
+        statements.extend(_participant_statements(details, communication_id_sql))
+        database.batch(statements)
+
+
+# --------------------------------------------------------------------------
 # Import
 # --------------------------------------------------------------------------
 
@@ -429,8 +568,13 @@ def _import_one(cleared_folder, relative_path, sha256, extraction, database,
     if source_file_id is not None:
         statuses = _latest_step_statuses(database, source_file_id)
         store_text_succeeded = statuses.get(STEP_STORE_TEXT) == "succeeded"
+        store_details_succeeded = statuses.get(STEP_STORE_DETAILS) == "succeeded"
         ocr_succeeded = statuses.get(STEP_OCR) == "succeeded"
-        if store_text_succeeded and (not needs_ocr or ocr_succeeded):
+        if (
+            store_text_succeeded
+            and store_details_succeeded
+            and (not needs_ocr or ocr_succeeded)
+        ):
             return AlreadyImported(relative_path, sha256)
         resumed = True
 
@@ -481,6 +625,8 @@ def _import_one(cleared_folder, relative_path, sha256, extraction, database,
                     source_file_id,
                     _pages_from_extraction(extraction, ocr_results),
                 )
+            elif step == STEP_STORE_DETAILS:
+                _store_details(database, source_file_id)
             # fingerprint and extract_text have no further work here: the
             # fingerprint was computed above and extract_text's output is
             # stored by store_text.
@@ -646,7 +792,10 @@ def _fake_database_with_migrations(migrations_dir):
 def main(argv=None) -> int:
     """Run the upload step from the command line."""
     parser = argparse.ArgumentParser(
-        description="Upload cleared-folder files to R2 and their text to D1 (P4-T1).",
+        description=(
+            "Import cleared-folder files into R2 and their text and details "
+            "into D1 (P3-T3 through P4-T2)."
+        ),
     )
     parser.add_argument(
         "--cleared-folder",
